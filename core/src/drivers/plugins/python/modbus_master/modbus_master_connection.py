@@ -256,7 +256,7 @@ class ModbusConnectionManager:  # pylint: disable=too-many-instance-attributes
             stop_event: Optional threading.Event to allow early termination
 
         Returns:
-            True if connection is available, False if interrupted
+            True if connection is available, False if interrupted or given up (check `given_up`)
         """
         # Check if already connected - must check BOTH conditions:
         # 1. is_connected flag (set to False on any error)
