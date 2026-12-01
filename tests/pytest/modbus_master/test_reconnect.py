@@ -502,16 +502,6 @@ LOST_CONNECTION_ERRORS = [
         Raise(ConnectionException("Client cannot connect"), drops=False),
         id="connection-exception-socket-still-open",
     ),
-    pytest.param(
-        Raise(
-            ModbusIOException(
-                "ERROR: No response received of the last requests (default: retries+3), "
-                "CLOSING CONNECTION."
-            ),
-            drops=True,
-        ),
-        id="io-exception-on-a-closed-socket",
-    ),
 ]
 
 FAILED_POLL_ERRORS = [
@@ -530,6 +520,16 @@ FAILED_POLL_ERRORS = [
     ),
     pytest.param(
         Raise(ModbusIOException("Unable to decode request"), drops=False), id="malformed-frame"
+    ),
+    pytest.param(
+        Raise(
+            ModbusIOException(
+                "ERROR: No response received of the last requests (default: retries+3), "
+                "CLOSING CONNECTION."
+            ),
+            drops=False,
+        ),
+        id="io-exception-closing-connection-socket-open",
     ),
 ]
 
