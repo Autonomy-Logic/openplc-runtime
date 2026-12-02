@@ -147,7 +147,7 @@ the watchdog. `INIT` is still in the enum (`plc_state_manager.h`) but nothing se
 State management: `core/src/plc_app/plc_state_manager.cpp`
 
 ### Plugin System
-- **Config**: `plugins.conf`, created at runtime by copying `plugins_default.conf` when missing (`core/src/drivers/plugin_driver.c`)
+- **Config**: `plugins.conf`, created at runtime by copying `plugins_default.conf` when missing (`core/src/drivers/plugin_driver.c`); a legacy `ethercat` config path (`ethercat.json`, `ethercat_config.json`) is migrated to `./build/plugins/ethercat_iomapping.json` on load
 - **Types**: Python (type=0) and Native C/C++ (type=1)
 - **Driver code**: `core/src/drivers/`
 - **Plugin examples**: `core/src/drivers/plugins/python/` and `core/src/drivers/plugins/native/`

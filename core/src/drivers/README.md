@@ -298,6 +298,10 @@ my_native_plugin,./core/src/drivers/plugins/native/my_plugin.so,1,1,./config/my_
 *   `plugin_related_config_path`: (Optional) Path to a plugin-specific configuration file (e.g., `.ini`, `.json`, `.conf`).
 *   `venv_path`: (Optional, Python only) Path to a Python virtual environment for the plugin.
 
+`plugin_driver_init` initialises every plugin, disabled ones included. When a disabled plugin's image-size delivery or `init` fails, the failure is logged as a warning, the plugin is marked degraded and the runtime continues without it; the same failure in an enabled plugin fails the load.
+
+Each time `plugins.conf` is loaded, an `ethercat` entry whose `plugin_related_config_path` ends in `ethercat.json` or `ethercat_config.json` (legacy files) is migrated to `./build/plugins/ethercat_iomapping.json`: only that field changes, in the file and in the loaded entry. When the file cannot be written, a warning is logged and the migration applies to that load only.
+
 ### Loading Configuration in Code
 The configuration is loaded and managed by the plugin driver:
 ```c
