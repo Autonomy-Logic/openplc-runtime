@@ -256,7 +256,8 @@ __attribute__((weak)) void log_warn(const char *fmt, ...)
     (void)fmt;
 }
 
-void log_error(const char *fmt, ...)
+// Weak, so a test can override it to observe the errors.
+__attribute__((weak)) void log_error(const char *fmt, ...)
 {
     (void)fmt;
 }

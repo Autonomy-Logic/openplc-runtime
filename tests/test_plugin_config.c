@@ -5,7 +5,11 @@
 #include "plugin_driver.h"
 #include "test_file_helpers.h"
 #include "unity.h"
+#include <signal.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 // Helper function to create a temporary config file for testing
 static void create_test_config_file(const char *filename, const char *content)
@@ -229,6 +233,47 @@ void test_plugin_config_migrate_legacy_file_WindowsEthercatLine_ShouldKeepFlagCo
                              "s7comm,./build/plugins/libs7comm_plugin.so,0,1,"
                              "./core/src/drivers/plugins/native/s7comm/s7comm_config.json,\r\n",
                              content);
+}
+
+#define CHILD_SETRLIMIT_FAILED 127
+
+/* Runs plugin_config_migrate_legacy_file on path in a child process with SIGXFSZ ignored and the
+ * file size limit set to limit bytes, and returns the child's result. */
+static int migrate_with_file_size_limit(const char *path, rlim_t limit)
+{
+    pid_t pid = fork();
+    TEST_ASSERT_TRUE_MESSAGE(pid >= 0, "fork failed");
+    if (pid == 0)
+    {
+        const struct rlimit fsize = {limit, limit};
+        signal(SIGXFSZ, SIG_IGN);
+        if (setrlimit(RLIMIT_FSIZE, &fsize) != 0)
+        {
+            _exit(CHILD_SETRLIMIT_FAILED);
+        }
+        _exit((unsigned char)plugin_config_migrate_legacy_file(path));
+    }
+    int status = 0;
+    TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
+    TEST_ASSERT_TRUE_MESSAGE(WIFEXITED(status), "the child did not exit normally");
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(CHILD_SETRLIMIT_FAILED, WEXITSTATUS(status),
+                                  "setrlimit failed in the child");
+    return (signed char)WEXITSTATUS(status);
+}
+
+void test_plugin_config_migrate_legacy_file_WriteCutByFileSizeLimit_ShouldRestoreOriginal(void)
+{
+    const char *filename = "test_config_migrate_cut.conf";
+    char content[1024];
+    create_test_config_file(filename, linux_legacy_conf);
+
+    int result = migrate_with_file_size_limit(filename, strlen(linux_legacy_conf));
+    long size  = read_test_file(filename, content, sizeof(content));
+    remove_test_config_file(filename);
+
+    TEST_ASSERT_EQUAL_INT(-1, result);
+    TEST_ASSERT_TRUE(size >= 0);
+    TEST_ASSERT_EQUAL_STRING(linux_legacy_conf, content);
 }
 
 void test_plugin_config_migrate_legacy_file_SecondRun_ShouldLeaveTheMigratedFileUnchanged(void)

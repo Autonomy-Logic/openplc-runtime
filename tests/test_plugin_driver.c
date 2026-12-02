@@ -7,11 +7,15 @@
 #include "test_file_helpers.h"
 #include "unity.h"
 #include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 // Simple mock control variables
@@ -736,4 +740,76 @@ void test_plugin_driver_update_config_LegacyEthercatEntry_ShouldLoadAndPersistTh
                              driver.plugins[0].config.plugin_related_config_path);
     TEST_ASSERT_TRUE(size >= 0);
     TEST_ASSERT_EQUAL_STRING(MIGRATED_LINUX_ETHERCAT_LINE, content);
+}
+
+static const char *error_watch;
+static int error_watch_seen;
+
+/* Overrides the weak support stub: sets error_watch_seen when a formatted error contains
+ * error_watch. */
+void log_error(const char *fmt, ...)
+{
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    if (error_watch && strstr(line, error_watch))
+    {
+        error_watch_seen = 1;
+    }
+}
+
+/* What a child process reports back from plugin_driver_update_config under a file size limit. */
+typedef struct
+{
+    int limited;
+    int result;
+    int error_named_file;
+} limited_update_t;
+
+/* Runs plugin_driver_update_config on conf in a child process with SIGXFSZ ignored and the file
+ * size limit set to limit bytes, and returns what the child reported. */
+static limited_update_t update_config_with_file_size_limit(const char *conf, rlim_t limit)
+{
+    limited_update_t *shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE,
+                                    MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    TEST_ASSERT_TRUE_MESSAGE(shared != MAP_FAILED, "mmap failed");
+    memset(shared, 0, sizeof(*shared));
+    pid_t pid = fork();
+    TEST_ASSERT_TRUE_MESSAGE(pid >= 0, "fork failed");
+    if (pid == 0)
+    {
+        const struct rlimit fsize = {limit, limit};
+        signal(SIGXFSZ, SIG_IGN);
+        if (setrlimit(RLIMIT_FSIZE, &fsize) == 0)
+        {
+            shared->limited          = 1;
+            error_watch              = conf;
+            error_watch_seen         = 0;
+            shared->result           = plugin_driver_update_config(&driver, conf);
+            shared->error_named_file = error_watch_seen;
+        }
+        _exit(0);
+    }
+    int status = 0;
+    TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
+    TEST_ASSERT_TRUE_MESSAGE(WIFEXITED(status), "the child did not exit normally");
+    limited_update_t outcome = *shared;
+    munmap(shared, sizeof(*shared));
+    TEST_ASSERT_TRUE_MESSAGE(outcome.limited, "setrlimit failed in the child");
+    return outcome;
+}
+
+void test_plugin_driver_update_config_LegacyConfRestoreFails_ShouldLogErrorAndFailLoad(void)
+{
+    char conf[64];
+    write_temp_conf(conf, sizeof(conf), LEGACY_LINUX_ETHERCAT_LINE);
+
+    limited_update_t outcome =
+        update_config_with_file_size_limit(conf, strlen(LEGACY_LINUX_ETHERCAT_LINE) - 1);
+    unlink(conf);
+
+    TEST_ASSERT_EQUAL_INT(-1, outcome.result);
+    TEST_ASSERT_TRUE_MESSAGE(outcome.error_named_file, "an error names the file");
 }
