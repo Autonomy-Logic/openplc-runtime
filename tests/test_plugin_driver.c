@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 
+#include "image_tables.h"
 #include "plugin_config.h" // For plugin_config_t, etc.
 #include "plugin_driver.h"
+#include "test_file_helpers.h"
 #include "unity.h"
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 // Simple mock control variables
@@ -71,20 +75,24 @@ void reset_mocks(void)
 
 #define FAKE_SLOTS 3
 
-/* Call counts and the detach_image result of one fake native plugin slot. */
+/* Call counts and the programmed results of one fake native plugin slot. */
 typedef struct
 {
     int detach_calls;
     int detach_result;
     int cleanup_calls;
     int start_calls;
+    int init_calls;
+    int init_result;
+    int set_sizes_calls;
+    int set_sizes_result;
 } fake_hooks_t;
 
 static fake_hooks_t fake[FAKE_SLOTS];
 static plugin_funct_bundle_t fake_bundle[FAKE_SLOTS];
 static plugin_driver_t driver;
 
-/* Defines the detach_image, cleanup and start_loop hooks of fake slot n. */
+/* Defines the detach_image, cleanup, start_loop, init and set_image_sizes hooks of fake slot n. */
 #define FAKE_HOOKS(n)                                                                              \
     static int fake##n##_detach(void)                                                              \
     {                                                                                              \
@@ -99,15 +107,60 @@ static plugin_driver_t driver;
     {                                                                                              \
         fake[n].start_calls++;                                                                     \
         return 0;                                                                                  \
+    }                                                                                              \
+    static int fake##n##_init(void *args)                                                          \
+    {                                                                                              \
+        (void)args;                                                                                \
+        fake[n].init_calls++;                                                                      \
+        return fake[n].init_result;                                                                \
+    }                                                                                              \
+    static int fake##n##_set_sizes(const uint32_t *sizes, uint32_t count)                          \
+    {                                                                                              \
+        (void)sizes;                                                                               \
+        (void)count;                                                                               \
+        fake[n].set_sizes_calls++;                                                                 \
+        return fake[n].set_sizes_result;                                                           \
     }
 
 FAKE_HOOKS(0)
 FAKE_HOOKS(1)
 FAKE_HOOKS(2)
 
-static int (*const fake_detach[FAKE_SLOTS])(void)    = {fake0_detach, fake1_detach, fake2_detach};
-static void (*const fake_cleanup[FAKE_SLOTS])(void)  = {fake0_cleanup, fake1_cleanup, fake2_cleanup};
-static int (*const fake_start[FAKE_SLOTS])(void)     = {fake0_start, fake1_start, fake2_start};
+static int (*const fake_detach[FAKE_SLOTS])(void)   = {fake0_detach, fake1_detach, fake2_detach};
+static void (*const fake_cleanup[FAKE_SLOTS])(void) = {fake0_cleanup, fake1_cleanup, fake2_cleanup};
+static int (*const fake_start[FAKE_SLOTS])(void)    = {fake0_start, fake1_start, fake2_start};
+static int (*const fake_init[FAKE_SLOTS])(void *)   = {fake0_init, fake1_init, fake2_init};
+static int (*const fake_set_sizes[FAKE_SLOTS])(const uint32_t *, uint32_t) = {
+    fake0_set_sizes, fake1_set_sizes, fake2_set_sizes};
+
+static const image_sizes_t no_image_sizes;
+static python_binds_t fake_py_binds;
+static PyObject *py_globals;
+
+#define ETHERCAT_IOMAPPING_PATH "./build/plugins/ethercat_iomapping.json"
+#define LEGACY_LINUX_ETHERCAT_LINE                                                                 \
+    "ethercat,./build/plugins/libethercat_plugin.so,1,1,./build/plugins/ethercat.json\n"
+#define MIGRATED_LINUX_ETHERCAT_LINE                                                               \
+    "ethercat,./build/plugins/libethercat_plugin.so,1,1," ETHERCAT_IOMAPPING_PATH "\n"
+
+static char warn_log[1024];
+
+/* Overrides the weak support stub: appends each formatted warning, one per line, to warn_log. */
+void log_warn(const char *fmt, ...)
+{
+    size_t used = strlen(warn_log);
+    if (used + 2 >= sizeof(warn_log))
+    {
+        return;
+    }
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(warn_log + used, sizeof(warn_log) - used - 1, fmt, ap);
+    va_end(ap);
+    used               = strlen(warn_log);
+    warn_log[used]     = '\n';
+    warn_log[used + 1] = '\0';
+}
 
 static int invalidate_calls;
 static int cleanup_calls_at_first_invalidate;
@@ -123,14 +176,18 @@ void plc_switch_owner_invalidate(const char *id)
     invalidate_calls++;
 }
 
-/* Clears the shared driver, every fake slot and the invalidation record. */
+/* Clears the shared driver, every fake slot, the invalidation record, the captured warnings and
+ * the stub image. */
 static void reset_fake_slots(void)
 {
     memset(&driver, 0, sizeof(driver));
     memset(fake, 0, sizeof(fake));
     memset(fake_bundle, 0, sizeof(fake_bundle));
+    memset(&fake_py_binds, 0, sizeof(fake_py_binds));
     invalidate_calls                  = 0;
     cleanup_calls_at_first_invalidate = -1;
+    warn_log[0]                       = '\0';
+    image_tables_free();
 }
 
 /* Wires slot n of the shared driver as an enabled native plugin backed by the fake hooks. */
@@ -163,6 +220,39 @@ static void write_temp_conf(char *path, size_t path_size, const char *text)
     TEST_ASSERT_EQUAL_INT((int)strlen(text), (int)written);
 }
 
+/* Wires slot n as an uninitialised native plugin with the given enabled flag whose init returns
+ * init_result, and allocates the stub image so runtime args can be built. */
+static plugin_instance_t *fake_init_slot(int n, int enabled, int init_result)
+{
+    plugin_instance_t *slot = fake_native_slot(n, 0, 0);
+    fake_bundle[n].init     = fake_init[n];
+    fake[n].init_result     = init_result;
+    slot->config.enabled    = enabled;
+    TEST_ASSERT_TRUE(image_tables_alloc(&no_image_sizes));
+    return slot;
+}
+
+/* Starts the embedded interpreter, runs source in py_globals and returns a new reference to the
+ * function it defines under name. */
+static PyObject *python_function(const char *source, const char *name)
+{
+    if (!Py_IsInitialized())
+    {
+        Py_Initialize();
+    }
+    py_globals = PyDict_New();
+    TEST_ASSERT_NOT_NULL(py_globals);
+    TEST_ASSERT_EQUAL_INT(0,
+                          PyDict_SetItemString(py_globals, "__builtins__", PyEval_GetBuiltins()));
+    PyObject *ran = PyRun_String(source, Py_file_input, py_globals, py_globals);
+    TEST_ASSERT_NOT_NULL_MESSAGE(ran, "the Python source did not run");
+    Py_DECREF(ran);
+    PyObject *function = PyDict_GetItemString(py_globals, name);
+    TEST_ASSERT_NOT_NULL(function);
+    Py_INCREF(function);
+    return function;
+}
+
 void setUp(void)
 {
     // Reset all mocks before each test
@@ -174,6 +264,11 @@ void tearDown(void)
 {
     // Clean up after each test if needed
     reset_mocks();
+    if (Py_IsInitialized())
+    {
+        Py_FinalizeEx();
+    }
+    py_globals = NULL;
 }
 
 // Test Case 1: Test for driver creation - success case
@@ -536,4 +631,109 @@ void test_plugin_driver_update_config_UninitialisedSlot_ShouldNotInvalidateSwitc
 
     TEST_ASSERT_EQUAL_INT(0, result);
     TEST_ASSERT_EQUAL_INT(0, invalidate_calls);
+}
+
+void test_plugin_driver_init_DisabledPluginInitFails_ShouldDegradeItAndInitialiseTheRest(void)
+{
+    plugin_instance_t *disabled = fake_init_slot(0, 0, -1);
+    plugin_instance_t *enabled  = fake_init_slot(1, 1, 0);
+
+    int result = plugin_driver_init(&driver);
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, fake[0].init_calls, "the disabled plugin's init ran");
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_INT(1, disabled->degraded);
+    TEST_ASSERT_EQUAL_INT(0, disabled->initialized);
+    TEST_ASSERT_EQUAL_INT(1, enabled->initialized);
+    TEST_ASSERT_EQUAL_INT(2, driver.plugin_count);
+    TEST_ASSERT_EQUAL_STRING("fake0", disabled->config.name);
+    TEST_ASSERT_EQUAL_PTR(&fake_bundle[0], disabled->native_plugin);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(warn_log, "fake0"), "a warning names the plugin");
+}
+
+void test_plugin_driver_init_DisabledPluginRefusesImageSizes_ShouldDegradeItWithoutCallingInit(void)
+{
+    plugin_instance_t *slot        = fake_init_slot(0, 0, 0);
+    fake_bundle[0].set_image_sizes = fake_set_sizes[0];
+    fake[0].set_sizes_result       = -1;
+
+    int result = plugin_driver_init(&driver);
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, fake[0].set_sizes_calls, "the image sizes were delivered");
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_INT(1, slot->degraded);
+    TEST_ASSERT_EQUAL_INT(0, fake[0].init_calls);
+}
+
+void test_plugin_driver_init_EnabledPluginInitFails_ShouldFailWithoutDegrading(void)
+{
+    plugin_instance_t *slot = fake_init_slot(0, 1, -1);
+
+    int result = plugin_driver_init(&driver);
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, fake[0].init_calls, "the enabled plugin's init ran");
+    TEST_ASSERT_EQUAL_INT(-1, result);
+    TEST_ASSERT_EQUAL_INT(0, slot->degraded);
+}
+
+void test_plugin_driver_init_DisabledPythonPluginInitRaises_ShouldDegradeIt(void)
+{
+    fake_py_binds.pFuncInit = python_function("def init(args):\n"
+                                              "    global init_called\n"
+                                              "    init_called = True\n"
+                                              "    raise RuntimeError('init failed')\n",
+                                              "init");
+    plugin_instance_t *slot = &driver.plugins[0];
+    snprintf(slot->config.name, sizeof(slot->config.name), "fake_py");
+    slot->config.type    = PLUGIN_TYPE_PYTHON;
+    slot->config.enabled = 0;
+    slot->python_plugin  = &fake_py_binds;
+    driver.plugin_count  = 1;
+    TEST_ASSERT_TRUE(image_tables_alloc(&no_image_sizes));
+
+    int result = plugin_driver_init(&driver);
+
+    TEST_ASSERT_NOT_NULL_MESSAGE(PyDict_GetItemString(py_globals, "init_called"),
+                                 "the disabled plugin's init ran");
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_INT(1, slot->degraded);
+}
+
+void test_plugin_driver_update_config_UnwritableLegacyConf_ShouldMigrateTheLoadedEntryOnly(void)
+{
+    if (geteuid() == 0)
+    {
+        TEST_IGNORE_MESSAGE("root bypasses the file mode, so the file cannot be made unwritable");
+    }
+    char conf[64];
+    char content[512];
+    write_temp_conf(conf, sizeof(conf), LEGACY_LINUX_ETHERCAT_LINE);
+    TEST_ASSERT_EQUAL_INT(0, chmod(conf, 0444));
+
+    int result = plugin_driver_update_config(&driver, conf);
+    long size  = read_test_file(conf, content, sizeof(content));
+    unlink(conf);
+
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_STRING(ETHERCAT_IOMAPPING_PATH,
+                             driver.plugins[0].config.plugin_related_config_path);
+    TEST_ASSERT_TRUE(size >= 0);
+    TEST_ASSERT_EQUAL_STRING(LEGACY_LINUX_ETHERCAT_LINE, content);
+}
+
+void test_plugin_driver_update_config_LegacyEthercatEntry_ShouldLoadAndPersistTheIomappingPath(void)
+{
+    char conf[64];
+    char content[512];
+    write_temp_conf(conf, sizeof(conf), LEGACY_LINUX_ETHERCAT_LINE);
+
+    int result = plugin_driver_update_config(&driver, conf);
+    long size  = read_test_file(conf, content, sizeof(content));
+    unlink(conf);
+
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_STRING(ETHERCAT_IOMAPPING_PATH,
+                             driver.plugins[0].config.plugin_related_config_path);
+    TEST_ASSERT_TRUE(size >= 0);
+    TEST_ASSERT_EQUAL_STRING(MIGRATED_LINUX_ETHERCAT_LINE, content);
 }

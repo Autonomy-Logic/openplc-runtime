@@ -3,6 +3,7 @@
 
 #include "plugin_config.h"
 #include "plugin_driver.h"
+#include "test_file_helpers.h"
 #include "unity.h"
 #include <string.h>
 
@@ -174,4 +175,74 @@ void test_parse_plugin_config_CommentsAndEmptyOnly_ShouldReturnZero(void)
     TEST_ASSERT_EQUAL_INT(expected_count, result);
 
     remove_test_config_file(test_config_filename);
+}
+
+static const char *const linux_legacy_conf =
+    "# Plugins\n"
+    "ethercat,./build/plugins/libethercat_plugin.so,1,1,./build/plugins/ethercat.json\n"
+    "s7comm,./build/plugins/libs7comm_plugin.so,0,1,"
+    "./core/src/drivers/plugins/native/s7comm/s7comm_config.json,\n"
+    "bridge,./build/plugins/libbridge_plugin.so,1,1,./build/plugins/ethercat.json\n";
+
+static const char *const linux_migrated_conf =
+    "# Plugins\n"
+    "ethercat,./build/plugins/libethercat_plugin.so,1,1,./build/plugins/ethercat_iomapping.json\n"
+    "s7comm,./build/plugins/libs7comm_plugin.so,0,1,"
+    "./core/src/drivers/plugins/native/s7comm/s7comm_config.json,\n"
+    "bridge,./build/plugins/libbridge_plugin.so,1,1,./build/plugins/ethercat.json\n";
+
+void test_plugin_config_migrate_legacy_file_LinuxEthercatLine_ShouldRewriteOnlyItsConfigPath(void)
+{
+    const char *filename = "test_config_migrate_linux.conf";
+    char content[1024];
+    create_test_config_file(filename, linux_legacy_conf);
+
+    int result = plugin_config_migrate_legacy_file(filename);
+    long size  = read_test_file(filename, content, sizeof(content));
+    remove_test_config_file(filename);
+
+    TEST_ASSERT_EQUAL_INT(1, result);
+    TEST_ASSERT_TRUE(size >= 0);
+    TEST_ASSERT_EQUAL_STRING(linux_migrated_conf, content);
+}
+
+void test_plugin_config_migrate_legacy_file_WindowsEthercatLine_ShouldKeepFlagCommaAndCrlf(void)
+{
+    const char *filename = "test_config_migrate_windows.conf";
+    char content[1024];
+    create_test_config_file(filename,
+                            "# Plugins\r\n"
+                            "ethercat,./build/plugins/libethercat_plugin.so,0,1,"
+                            "./core/src/drivers/plugins/native/ethercat/ethercat_config.json,\r\n"
+                            "s7comm,./build/plugins/libs7comm_plugin.so,0,1,"
+                            "./core/src/drivers/plugins/native/s7comm/s7comm_config.json,\r\n");
+
+    int result = plugin_config_migrate_legacy_file(filename);
+    long size  = read_test_file(filename, content, sizeof(content));
+    remove_test_config_file(filename);
+
+    TEST_ASSERT_EQUAL_INT(1, result);
+    TEST_ASSERT_TRUE(size >= 0);
+    TEST_ASSERT_EQUAL_STRING("# Plugins\r\n"
+                             "ethercat,./build/plugins/libethercat_plugin.so,0,1,"
+                             "./build/plugins/ethercat_iomapping.json,\r\n"
+                             "s7comm,./build/plugins/libs7comm_plugin.so,0,1,"
+                             "./core/src/drivers/plugins/native/s7comm/s7comm_config.json,\r\n",
+                             content);
+}
+
+void test_plugin_config_migrate_legacy_file_SecondRun_ShouldLeaveTheMigratedFileUnchanged(void)
+{
+    const char *filename = "test_config_migrate_twice.conf";
+    char content[1024];
+    create_test_config_file(filename, linux_legacy_conf);
+
+    plugin_config_migrate_legacy_file(filename);
+    int second = plugin_config_migrate_legacy_file(filename);
+    long size  = read_test_file(filename, content, sizeof(content));
+    remove_test_config_file(filename);
+
+    TEST_ASSERT_EQUAL_INT(0, second);
+    TEST_ASSERT_TRUE(size >= 0);
+    TEST_ASSERT_EQUAL_STRING(linux_migrated_conf, content);
 }
