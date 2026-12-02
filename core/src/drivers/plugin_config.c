@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // Helper function to remove newline characters from string
 static void remove_newline(char *str)
@@ -329,6 +330,32 @@ static char *read_whole_file(FILE *file, size_t *size)
     return data;
 }
 
+/* Outcome of write_whole_file. */
+typedef enum
+{
+    WRITE_DONE,
+    WRITE_NOT_OPENED,
+    WRITE_FAILED,
+} write_result_t;
+
+/* Replaces the content of path, in place, with len bytes of data, flushed and synced.
+ * WRITE_NOT_OPENED leaves the file untouched; WRITE_FAILED means it may be truncated. */
+static write_result_t write_whole_file(const char *path, const char *data, size_t len)
+{
+    FILE *file = fopen(path, "wb");
+    if (!file)
+    {
+        return WRITE_NOT_OPENED;
+    }
+    const int failed =
+        fwrite(data, 1, len, file) != len || fflush(file) != 0 || fsync(fileno(file)) != 0;
+    if (fclose(file) != 0 || failed)
+    {
+        return WRITE_FAILED;
+    }
+    return WRITE_DONE;
+}
+
 /* Copies text into out with field 5 of every legacy ethercat line replaced. Returns the number of
  * lines changed, or -1 when out is too small; *first_old receives the first replaced field. */
 static int migrate_legacy_text(text_span_t text, text_buffer_t *out, text_span_t *first_old)
@@ -380,20 +407,21 @@ int plugin_config_migrate_legacy_file(const char *config_file)
 {
     if (!config_file)
     {
-        return 0;
+        return PLUGIN_CONFIG_MIGRATE_UNCHANGED;
     }
 
     FILE *in = fopen(config_file, "rb");
     if (!in)
     {
-        return errno == ENOENT ? 0 : -1;
+        return errno == ENOENT ? PLUGIN_CONFIG_MIGRATE_UNCHANGED
+                               : PLUGIN_CONFIG_MIGRATE_NOT_WRITTEN;
     }
     size_t size   = 0;
     char *content = read_whole_file(in, &size);
     if (fclose(in) != 0 || !content)
     {
         free(content);
-        return -1;
+        return PLUGIN_CONFIG_MIGRATE_NOT_WRITTEN;
     }
 
     size_t lines = 1;
@@ -408,7 +436,7 @@ int plugin_config_migrate_legacy_file(const char *config_file)
     if (lines > (SIZE_MAX - size - 1) / new_len)
     {
         free(content);
-        return -1;
+        return PLUGIN_CONFIG_MIGRATE_NOT_WRITTEN;
     }
 
     text_buffer_t out = {NULL, 0, size + lines * new_len};
@@ -416,7 +444,7 @@ int plugin_config_migrate_legacy_file(const char *config_file)
     if (!out.data)
     {
         free(content);
-        return -1;
+        return PLUGIN_CONFIG_MIGRATE_NOT_WRITTEN;
     }
 
     const text_span_t text = {content, size};
@@ -426,30 +454,29 @@ int plugin_config_migrate_legacy_file(const char *config_file)
     {
         free(out.data);
         free(content);
-        return migrated;
+        return migrated == 0 ? PLUGIN_CONFIG_MIGRATE_UNCHANGED : PLUGIN_CONFIG_MIGRATE_NOT_WRITTEN;
     }
 
-    FILE *dst = fopen(config_file, "wb");
-    if (!dst)
+    int result = PLUGIN_CONFIG_MIGRATE_REWRITTEN;
+    switch (write_whole_file(config_file, out.data, out.len))
     {
-        free(out.data);
-        free(content);
-        return -1;
+    case WRITE_DONE:
+        log_info("[PLUGIN] %s: migrated %d ethercat config path(s), first '%.*s', to '%s'",
+                 config_file, migrated, (int)first_old.len, first_old.start,
+                 PLUGIN_CONFIG_ETHERCAT_IOMAPPING_PATH);
+        break;
+    case WRITE_NOT_OPENED:
+        result = PLUGIN_CONFIG_MIGRATE_NOT_WRITTEN;
+        break;
+    case WRITE_FAILED:
+        result = write_whole_file(config_file, content, size) == WRITE_DONE
+                     ? PLUGIN_CONFIG_MIGRATE_NOT_WRITTEN
+                     : PLUGIN_CONFIG_MIGRATE_FILE_DAMAGED;
+        break;
     }
-    const size_t written = fwrite(out.data, 1, out.len, dst);
-    const int close_rc   = fclose(dst);
-    if (written != out.len || close_rc != 0)
-    {
-        free(out.data);
-        free(content);
-        return -1;
-    }
-
-    log_info("[PLUGIN] %s: migrated %d ethercat config path(s), first '%.*s', to '%s'", config_file,
-             migrated, (int)first_old.len, first_old.start, PLUGIN_CONFIG_ETHERCAT_IOMAPPING_PATH);
     free(out.data);
     free(content);
-    return 1;
+    return result;
 }
 
 int plugin_config_migrate_legacy_entries(plugin_config_t *configs, int count)

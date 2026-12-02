@@ -374,10 +374,20 @@ int plugin_driver_update_config(plugin_driver_t *driver, const char *config_file
         log_info("Successfully copied default config to %s", config_file);
     }
 
-    if (plugin_config_migrate_legacy_file(config_file) < 0)
+    const int migrate_rc = plugin_config_migrate_legacy_file(config_file);
+    if (migrate_rc == PLUGIN_CONFIG_MIGRATE_FILE_DAMAGED)
     {
-        log_warn("[PLUGIN] could not rewrite the legacy ethercat config path in %s; the migration "
-                 "applies to this load only",
+        log_error(
+            "[PLUGIN] rewriting the legacy ethercat config path in %s failed and its original "
+            "content could not be restored; the file may be truncated, compare it with "
+            "plugins_default.conf",
+            config_file);
+        return -1;
+    }
+    if (migrate_rc == PLUGIN_CONFIG_MIGRATE_NOT_WRITTEN)
+    {
+        log_warn("[PLUGIN] could not rewrite the legacy ethercat config path in %s; the file was "
+                 "left unchanged and the migration applies to this load only",
                  config_file);
     }
 
