@@ -772,8 +772,8 @@ typedef struct
  * size limit set to limit bytes, and returns what the child reported. */
 static limited_update_t update_config_with_file_size_limit(const char *conf, rlim_t limit)
 {
-    limited_update_t *shared = mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE,
-                                    MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    limited_update_t *shared =
+        mmap(NULL, sizeof(*shared), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     TEST_ASSERT_TRUE_MESSAGE(shared != MAP_FAILED, "mmap failed");
     memset(shared, 0, sizeof(*shared));
     pid_t pid = fork();
