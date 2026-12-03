@@ -100,7 +100,7 @@ static void declare_switch_ownership(plugin_instance_t *plugin)
     plc_switch_owner_declare(id, owns);
 }
 
-/** Forgets the switch owners that are not among the plugins configured in @p driver. */
+/** Forgets the switch owners that are not among the non-degraded plugins of @p driver. */
 static void forget_unconfigured_switch_owners(const plugin_driver_t *driver)
 {
     char ids[MAX_PLUGINS][PLC_SWITCH_OWNER_ID_SIZE];
@@ -108,6 +108,10 @@ static void forget_unconfigured_switch_owners(const plugin_driver_t *driver)
     size_t count = 0;
     for (int i = 0; i < driver->plugin_count && i < MAX_PLUGINS; i++)
     {
+        if (driver->plugins[i].degraded)
+        {
+            continue;
+        }
         plugin_switch_owner_id(&driver->plugins[i], ids[count], sizeof(ids[count]));
         present[count] = ids[count];
         count++;
@@ -757,13 +761,15 @@ bool plugin_driver_all_understand_per_table_sizes(plugin_driver_t *driver,
     return true;
 }
 
-/* Marks a disabled plugin whose init step (named by step) failed as degraded and warns that the
- * runtime continues without it. */
-static void degrade_disabled_plugin(plugin_instance_t *plugin, const char *step)
+/* Marks a disabled plugin whose init step (named by step) failed as degraded, forgets any switch
+ * ownership it declared, and warns that the runtime continues without it. */
+static void degrade_disabled_plugin(const plugin_driver_t *driver, plugin_instance_t *plugin,
+                                    const char *step)
 {
     log_warn("[PLUGIN] disabled plugin '%s': %s failed - continuing without it",
              plugin->config.name, step);
     plugin->degraded = 1;
+    forget_unconfigured_switch_owners(driver);
 }
 
 int plugin_driver_init(plugin_driver_t *driver)
@@ -818,7 +824,7 @@ int plugin_driver_init(plugin_driver_t *driver)
                 Py_DECREF(args);
                 if (!plugin->config.enabled)
                 {
-                    degrade_disabled_plugin(plugin, "image size delivery");
+                    degrade_disabled_plugin(driver, plugin, "image size delivery");
                     continue;
                 }
                 if (have_gil)
@@ -838,7 +844,7 @@ int plugin_driver_init(plugin_driver_t *driver)
                 PyErr_Print();
                 if (!plugin->config.enabled)
                 {
-                    degrade_disabled_plugin(plugin, "Python init");
+                    degrade_disabled_plugin(driver, plugin, "Python init");
                     continue;
                 }
                 log_error("Python init function failed for plugin: %s", plugin->config.name);
@@ -878,7 +884,7 @@ int plugin_driver_init(plugin_driver_t *driver)
                 free_structured_args(args);
                 if (!plugin->config.enabled)
                 {
-                    degrade_disabled_plugin(plugin, "image size delivery");
+                    degrade_disabled_plugin(driver, plugin, "image size delivery");
                     continue;
                 }
                 if (have_gil)
@@ -893,7 +899,7 @@ int plugin_driver_init(plugin_driver_t *driver)
                 if (!plugin->config.enabled)
                 {
                     free_structured_args(args);
-                    degrade_disabled_plugin(plugin, "native init");
+                    degrade_disabled_plugin(driver, plugin, "native init");
                     continue;
                 }
                 log_error("Native init function failed for plugin: %s (returned %d)",

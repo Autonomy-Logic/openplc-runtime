@@ -168,6 +168,18 @@ void log_warn(const char *fmt, ...)
 
 static int invalidate_calls;
 static int cleanup_calls_at_first_invalidate;
+static char forget_present[1024];
+
+/* Overrides the weak support stub: records the identities kept by the last forget call. */
+void plc_switch_owners_forget_absent(const char *const *present_ids, size_t count)
+{
+    forget_present[0] = '\0';
+    for (size_t i = 0; i < count; i++)
+    {
+        const size_t used = strlen(forget_present);
+        snprintf(forget_present + used, sizeof(forget_present) - used, "%s\n", present_ids[i]);
+    }
+}
 
 /* Overrides the weak support stub: counts invalidations and records fake slot 0's cleanup count at the first. */
 void plc_switch_owner_invalidate(const char *id)
@@ -191,6 +203,7 @@ static void reset_fake_slots(void)
     invalidate_calls                  = 0;
     cleanup_calls_at_first_invalidate = -1;
     warn_log[0]                       = '\0';
+    forget_present[0]                 = '\0';
     image_tables_free();
 }
 
@@ -653,6 +666,20 @@ void test_plugin_driver_init_DisabledPluginInitFails_ShouldDegradeItAndInitialis
     TEST_ASSERT_EQUAL_STRING("fake0", disabled->config.name);
     TEST_ASSERT_EQUAL_PTR(&fake_bundle[0], disabled->native_plugin);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(warn_log, "fake0"), "a warning names the plugin");
+}
+
+void test_plugin_driver_init_DisabledPluginInitFails_ShouldForgetItsSwitchOwnership(void)
+{
+    fake_init_slot(0, 0, -1);
+    fake_init_slot(1, 1, 0);
+
+    int result = plugin_driver_init(&driver);
+
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_NULL_MESSAGE(strstr(forget_present, "fake0|"),
+                             "the degraded plugin is no longer a present switch owner");
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(forget_present, "fake1|"),
+                                 "the initialised plugin stays a present switch owner");
 }
 
 void test_plugin_driver_init_DisabledPluginRefusesImageSizes_ShouldDegradeItWithoutCallingInit(void)
