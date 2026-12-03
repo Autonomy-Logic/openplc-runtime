@@ -339,7 +339,8 @@ typedef enum
 } write_result_t;
 
 /* Replaces the content of path, in place, with len bytes of data, flushed and synced.
- * WRITE_NOT_OPENED leaves the file untouched; WRITE_FAILED means it may be truncated. */
+ * WRITE_NOT_OPENED leaves the file untouched; WRITE_FAILED means it may be truncated.
+ * A failed fsync only warns: the bytes already reached the file. */
 static write_result_t write_whole_file(const char *path, const char *data, size_t len)
 {
     FILE *file = fopen(path, "wb");
@@ -347,8 +348,11 @@ static write_result_t write_whole_file(const char *path, const char *data, size_
     {
         return WRITE_NOT_OPENED;
     }
-    const int failed =
-        fwrite(data, 1, len, file) != len || fflush(file) != 0 || fsync(fileno(file)) != 0;
+    const int failed = fwrite(data, 1, len, file) != len || fflush(file) != 0;
+    if (!failed && fsync(fileno(file)) != 0)
+    {
+        log_warn("[PLUGIN] %s: fsync failed (%s); written but not synced", path, strerror(errno));
+    }
     if (fclose(file) != 0 || failed)
     {
         return WRITE_FAILED;

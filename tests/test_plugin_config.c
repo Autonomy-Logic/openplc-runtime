@@ -5,6 +5,7 @@
 #include "plugin_driver.h"
 #include "test_file_helpers.h"
 #include "unity.h"
+#include <errno.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -28,9 +29,23 @@ static void remove_test_config_file(const char *filename)
     remove(filename);
 }
 
+static int fsync_errno;
+
+/* Overrides libc fsync: fails with fsync_errno when it is set, otherwise succeeds. */
+int fsync(int fd)
+{
+    (void)fd;
+    if (fsync_errno != 0)
+    {
+        errno = fsync_errno;
+        return -1;
+    }
+    return 0;
+}
+
 void setUp(void)
 {
-    // This function is called before each test
+    fsync_errno = 0;
 }
 
 void tearDown(void)
@@ -288,6 +303,22 @@ void test_plugin_config_migrate_legacy_file_SecondRun_ShouldLeaveTheMigratedFile
     remove_test_config_file(filename);
 
     TEST_ASSERT_EQUAL_INT(0, second);
+    TEST_ASSERT_TRUE(size >= 0);
+    TEST_ASSERT_EQUAL_STRING(linux_migrated_conf, content);
+}
+
+void test_plugin_config_migrate_legacy_file_FsyncFails_ShouldStillReportTheMigration(void)
+{
+    const char *filename = "test_config_migrate_fsync.conf";
+    char content[1024];
+    create_test_config_file(filename, linux_legacy_conf);
+    fsync_errno = EINVAL;
+
+    int result = plugin_config_migrate_legacy_file(filename);
+    long size  = read_test_file(filename, content, sizeof(content));
+    remove_test_config_file(filename);
+
+    TEST_ASSERT_EQUAL_INT(1, result);
     TEST_ASSERT_TRUE(size >= 0);
     TEST_ASSERT_EQUAL_STRING(linux_migrated_conf, content);
 }
