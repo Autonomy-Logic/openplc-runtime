@@ -124,8 +124,14 @@ static bool spawn_transition_worker(PLCState target)
         free(arg);
         return false;
     }
-    /* Lowest valid SCHED_OTHER priority: 0 on Linux; QNX reserves 0 for its idle thread. */
+    /* Ordinary SCHED_OTHER priority. Linux has one, 0. QNX schedules SCHED_OTHER
+     * by fixed priority and starts ordinary threads at 10; its minimum, 1, would
+     * leave the worker below every other thread. */
+#ifdef __QNXNTO__
+    struct sched_param sp = {.sched_priority = 10};
+#else
     struct sched_param sp = {.sched_priority = sched_get_priority_min(SCHED_OTHER)};
+#endif
     if (pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED) != 0 ||
         pthread_attr_setschedpolicy(&attr, SCHED_OTHER) != 0 ||
         pthread_attr_setschedparam(&attr, &sp) != 0)
