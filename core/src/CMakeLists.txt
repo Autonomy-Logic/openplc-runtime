@@ -56,6 +56,7 @@ add_executable(plc_main
     ${CMAKE_SOURCE_DIR}/core/src/drivers/plugin_plc_requests.c
     ${CMAKE_SOURCE_DIR}/core/src/drivers/vpp_plugin_seal.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/unix_socket.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/command_line.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/debug_handler.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/client_tcp_udp.c
 )
