@@ -1307,7 +1307,14 @@ static int prepare_socket_dir(void)
         hmi_log(LOG_ERROR, "cannot create %s: %s", HMI_SOCKET_DIR, strerror(errno));
         return -1;
     }
-    const int dfd = open(HMI_SOCKET_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+#ifdef __QNXNTO__
+    /* QNX 8.0: fchmod() on a descriptor opened with O_DIRECTORY fails with ENOSYS. The S_ISDIR
+     * check below still refuses anything that is not a directory. */
+    const int dflags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC;
+#else
+    const int dflags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#endif
+    const int dfd = open(HMI_SOCKET_DIR, dflags);
     if (dfd < 0)
     {
         hmi_log(LOG_ERROR, "cannot open %s: %s", HMI_SOCKET_DIR, strerror(errno));
