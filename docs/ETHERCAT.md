@@ -35,6 +35,8 @@ The Editor (runtime v4.3.0 or newer) writes two files into the upload's `conf/` 
 
 An upload whose single `conf/ethercat.json` (older Editors) describes masters is rejected before anything on the device changes.
 
+A `plugins.conf` `ethercat` entry left by an older install, whose config path points at `ethercat.json` or `ethercat_config.json`, is migrated to `./build/plugins/ethercat_iomapping.json` each time `plugins.conf` is loaded. The legacy file itself is left in place and never read.
+
 ## Components
 
 | Piece | Where |
