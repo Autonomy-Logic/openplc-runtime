@@ -30,8 +30,9 @@ static plugin_logger_t g_logger;
 static int plugin_initialized = 0;
 static int plugin_running = 0;
 
-/* Store runtime args for mutex access */
-static plugin_runtime_args_t *g_runtime_args = NULL;
+/* Plugin-owned copy of the runtime args. The pointer passed to init() is
+ * freed as soon as init() returns, so it must not be kept. */
+static plugin_runtime_args_t g_runtime_args;
 
 /**
  * @brief Initialize the plugin
@@ -53,24 +54,24 @@ int init(void *args)
         return -1;
     }
 
-    g_runtime_args = (plugin_runtime_args_t *)args;
+    memcpy(&g_runtime_args, args, sizeof(g_runtime_args));
 
-    /* Re-initialize logger with runtime_args for central logging */
-    plugin_logger_init(&g_logger, "TEST_PLUGIN", args);
+    /* Re-initialize logger with the copy for central logging */
+    plugin_logger_init(&g_logger, "TEST_PLUGIN", &g_runtime_args);
 
     /* Print some information about the runtime args */
-    plugin_logger_info(&g_logger, "Buffer size: %d", g_runtime_args->buffer_size);
-    plugin_logger_info(&g_logger, "Bits per buffer: %d", g_runtime_args->bits_per_buffer);
+    plugin_logger_info(&g_logger, "Buffer size: %d", g_runtime_args.buffer_size);
+    plugin_logger_info(&g_logger, "Bits per buffer: %d", g_runtime_args.bits_per_buffer);
     plugin_logger_debug(&g_logger, "Plugin config path: %s",
-                        g_runtime_args->plugin_specific_config_file_path);
+                        g_runtime_args.plugin_specific_config_file_path);
 
     /* Test the flush-on-lock image read API if available */
-    if (g_runtime_args->image_lock && g_runtime_args->image_unlock)
+    if (g_runtime_args.image_lock && g_runtime_args.image_unlock)
     {
         plugin_logger_debug(&g_logger, "Testing image lock...");
-        g_runtime_args->image_lock();
+        g_runtime_args.image_lock();
         plugin_logger_debug(&g_logger, "Image lock acquired (journal drained)");
-        g_runtime_args->image_unlock();
+        g_runtime_args.image_unlock();
         plugin_logger_debug(&g_logger, "Image lock released");
     }
 
@@ -83,18 +84,21 @@ int init(void *args)
  * @brief Start the plugin main loop
  *
  * This function is called when the plugin should start its main loop.
+ * @return 0 on success. Any other value makes the runtime log a failed start
+ *         and leave the plugin out of the scan cycle.
  */
-void start_loop(void)
+int start_loop(void)
 {
     if (!plugin_initialized)
     {
         plugin_logger_error(&g_logger, "Cannot start - plugin not initialized");
-        return;
+        return -1;
     }
 
     plugin_logger_info(&g_logger, "Starting test plugin loop...");
     plugin_running = 1;
     plugin_logger_info(&g_logger, "Test plugin loop started!");
+    return 0;
 }
 
 /**
@@ -176,6 +180,6 @@ void cleanup(void)
     }
 
     plugin_initialized = 0;
-    g_runtime_args = NULL;
+    memset(&g_runtime_args, 0, sizeof(g_runtime_args));
     plugin_logger_info(&g_logger, "Test plugin cleaned up successfully!");
 }
