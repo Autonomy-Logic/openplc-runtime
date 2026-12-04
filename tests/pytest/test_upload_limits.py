@@ -76,3 +76,27 @@ def test_clear_forgets_the_refusals() -> None:
     analyze_zip(_zip({"run.sh": b""}))
     build_state.clear()
     assert build_state.refusals == []
+
+
+def test_extraction_reads_entries_in_bounded_chunks(
+    tmp_path: "os.PathLike[str]", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = os.urandom(5 * plcapp_management.EXTRACT_CHUNK_SIZE + 123)
+    upload = _zip({"debug-map.json": payload, "program.cpp": b"int x;"})
+    safe, files = analyze_zip(upload)
+    assert safe
+
+    requested: list[int] = []
+    real_read = zipfile.ZipExtFile.read
+
+    def recording_read(self: zipfile.ZipExtFile, n: int = -1) -> bytes:
+        requested.append(n)
+        return real_read(self, n)
+
+    monkeypatch.setattr(zipfile.ZipExtFile, "read", recording_read)
+    plcapp_management.safe_extract(upload, str(tmp_path), files)
+
+    assert (tmp_path / "debug-map.json").read_bytes() == payload
+    assert (tmp_path / "program.cpp").read_bytes() == b"int x;"
+    assert requested
+    assert all(0 < n <= plcapp_management.EXTRACT_CHUNK_SIZE for n in requested)

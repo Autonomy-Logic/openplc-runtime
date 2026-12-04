@@ -40,6 +40,8 @@ logger, _ = get_logger("runtime", use_buffer=True)
 
 MAX_FILE_SIZE: Final[int] = 128 * 1024 * 1024  # 128 MB per file, and per uploaded ZIP
 MAX_TOTAL_SIZE: Final[int] = 512 * 1024 * 1024  # 512 MB uncompressed total
+# Copy size when extracting: a whole-entry read of tens of MB stays in a thread malloc arena.
+EXTRACT_CHUNK_SIZE: Final[int] = 1024 * 1024
 MAX_COMPRESSION_RATIO: Final[int] = 1000
 # .js, .wasm and .html are allowed only as HMI client files (webserver/hmi_upload.py).
 DISALLOWED_EXT = (".exe", ".dll", ".sh", ".bat", ".js", ".vbs", ".scr", ".wasm", ".html")
@@ -199,7 +201,7 @@ def safe_extract(zip_path, dest_dir, valid_files):
             os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
             with zf.open(info) as src, open(out_path, "wb") as dst:
-                dst.write(src.read())
+                shutil.copyfileobj(src, dst, EXTRACT_CHUNK_SIZE)
 
             logger.debug("Extracted: %s", out_path)
 
@@ -350,7 +352,9 @@ def ensure_plc_stopped(runtime_manager: RuntimeManager, timeout_s: float) -> tup
     return False, True
 
 
-def validate_vpp_plugins_conf(conf_path: str, runtime_root: str, vpp_build_dir: str) -> tuple[bool, str]:
+def validate_vpp_plugins_conf(
+    conf_path: str, runtime_root: str, vpp_build_dir: str
+) -> tuple[bool, str]:
     """Containment check for an upload-supplied ``vpp_plugins.conf``.
 
     The ``path`` field of this file is what the C plugin loader passes straight
