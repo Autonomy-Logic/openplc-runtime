@@ -17,7 +17,7 @@ $(TARGET): $(SOURCE) $(PLUGIN_LOGGER)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $(TARGET) $(SOURCE) $(PLUGIN_LOGGER)
 
 $(LOADER_TARGET): $(LOADER_SOURCE)
-	$(CC) -o $(LOADER_TARGET) $(LOADER_SOURCE) -ldl -lpthread
+	$(CC) -I../../../../drivers -o $(LOADER_TARGET) $(LOADER_SOURCE) -ldl -lpthread
 
 test: $(TARGET) $(LOADER_TARGET)
 	./$(LOADER_TARGET)
