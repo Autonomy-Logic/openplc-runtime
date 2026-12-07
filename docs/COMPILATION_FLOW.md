@@ -40,6 +40,7 @@ Before extraction, the ZIP file undergoes security checks:
 - No path traversal attempts (`..`, absolute paths, `:`)
 - File size limits (128 MB per file, 512 MB total)
 - Compression ratio check (ZIP bomb detection, max ratio 1000:1)
+- Compression method: stored or deflate only (bzip2 and LZMA entries are refused)
 - Extension whitelist (blocks .exe, .dll, .sh, .bat, .js, .vbs, .scr)
 
 **Implementation:** `webserver/plcapp_management.py:analyze_zip()`

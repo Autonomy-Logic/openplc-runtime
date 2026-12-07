@@ -329,7 +329,7 @@ file: <ZIP file>
 **Error Conditions:**
 - No file in request
 - File too large (>128 MB per file, >512 MB total)
-- ZIP validation failed (path traversal, compression ratio, disallowed extensions)
+- ZIP validation failed (path traversal, compression ratio, compression method other than stored or deflate, disallowed extensions)
 - Another compilation in progress
 - File system error
 

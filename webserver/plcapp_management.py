@@ -38,11 +38,14 @@ from webserver.vpp_license_debug import derive_license_path, is_inside_root
 logger, _ = get_logger("runtime", use_buffer=True)
 
 
-MAX_FILE_SIZE: Final[int] = 128 * 1024 * 1024  # 128 MB per file, and per uploaded ZIP
+MAX_FILE_SIZE: Final[int] = 128 * 1024 * 1024  # 128 MB per file
 MAX_TOTAL_SIZE: Final[int] = 512 * 1024 * 1024  # 512 MB uncompressed total
 # Copy size when extracting: a whole-entry read of tens of MB stays in a thread malloc arena.
 EXTRACT_CHUNK_SIZE: Final[int] = 1024 * 1024
 MAX_COMPRESSION_RATIO: Final[int] = 1000
+# Methods the chunked copy bounds; a small bzip2 or LZMA read can expand to hundreds of MB.
+ALLOWED_COMPRESSION: Final[frozenset[int]] = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+_COMPRESSION_NAMES: Final[dict[int, str]] = {zipfile.ZIP_BZIP2: "bzip2", zipfile.ZIP_LZMA: "lzma"}
 # .js, .wasm and .html are allowed only as HMI client files (webserver/hmi_upload.py).
 DISALLOWED_EXT = (".exe", ".dll", ".sh", ".bat", ".js", ".vbs", ".scr", ".wasm", ".html")
 
@@ -140,6 +143,13 @@ def analyze_zip(zip_path) -> tuple[bool, list]:
             # Check for path traversal or absolute paths
             if filename.startswith("/") or ".." in filename or ":" in filename:
                 _refuse(f"{filename}: path outside the program folder")
+                safe = False
+
+            if info.compress_type not in ALLOWED_COMPRESSION:
+                method = _COMPRESSION_NAMES.get(info.compress_type, f"method {info.compress_type}")
+                _refuse(
+                    f"{filename}: compression method {method} not allowed; use stored or deflate"
+                )
                 safe = False
 
             # Check uncompressed size

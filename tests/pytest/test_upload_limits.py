@@ -100,3 +100,31 @@ def test_extraction_reads_entries_in_bounded_chunks(
     assert (tmp_path / "program.cpp").read_bytes() == b"int x;"
     assert requested
     assert all(0 < n <= plcapp_management.EXTRACT_CHUNK_SIZE for n in requested)
+
+
+@pytest.mark.parametrize(
+    ("method", "label"),
+    [(zipfile.ZIP_BZIP2, "bzip2"), (zipfile.ZIP_LZMA, "lzma")],
+)
+def test_an_entry_compressed_other_than_stored_or_deflate_is_refused(
+    method: int, label: str
+) -> None:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("program.cpp", b"")
+        zf.writestr("debug-map.json", b"\0" * 4096, compress_type=method)
+    buf.seek(0)
+    safe, _ = analyze_zip(buf)
+    assert (safe, build_state.refusals) == (
+        False,
+        [f"debug-map.json: compression method {label} not allowed; use stored or deflate"],
+    )
+
+
+def test_stored_entries_are_accepted() -> None:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        zf.writestr("program.cpp", b"int x;")
+    buf.seek(0)
+    safe, _ = analyze_zip(buf)
+    assert (safe, build_state.refusals) == (True, [])

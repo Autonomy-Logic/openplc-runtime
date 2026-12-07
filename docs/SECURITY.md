@@ -148,6 +148,8 @@ C:\Windows\System32
 
 **Purpose:** Prevent decompression bombs that exhaust disk space or memory
 
+**Compression method:** every entry must be stored or deflate. Extraction copies entries in 1 MB chunks, which bounds memory for those two methods only; a bzip2 or LZMA entry of a few hundred bytes can expand by hundreds of MB in a single read, so such entries are refused with `<entry>: compression method <name> not allowed; use stored or deflate`.
+
 #### Extension Whitelist
 
 **Blocked Extensions:**

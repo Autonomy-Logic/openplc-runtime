@@ -231,7 +231,8 @@ Each reason names the file and the check it failed, such as a file over the size
 2. Check file size (must be <128 MB per file, <512 MB total)
 3. Ensure no disallowed extensions (.exe, .dll, .sh, .bat, .js, .vbs, .scr)
 4. Check for path traversal attempts (no `..` in paths)
-5. Regenerate ZIP from OpenPLC Editor
+5. Use stored or deflate compression (bzip2 and LZMA entries are refused)
+6. Regenerate ZIP from OpenPLC Editor
 
 #### Compilation Failed
 
