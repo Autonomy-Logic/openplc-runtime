@@ -8,7 +8,7 @@ import zipfile
 
 import pytest
 
-from webserver.zip_entry import EntryTooLargeError, read_entry_bounded
+from webserver.zip_entry import EntryTooLargeError, read_entry_bounded, size_label
 
 
 def _zip(name: str, data: bytes) -> zipfile.ZipFile:
@@ -63,3 +63,17 @@ def test_an_entry_that_declares_less_than_it_holds_is_never_read_unbounded(
     with pytest.raises(zipfile.BadZipFile, match="Bad CRC-32"):
         read_entry_bounded(zf, zf.getinfo("conf/a.json"), 1024)
     assert read_sizes and all(n is not None and 0 <= n <= 1025 for n in read_sizes)
+
+
+@pytest.mark.parametrize(
+    ("size", "label"),
+    [
+        (128 * 1024 * 1024, "128 MB"),
+        (3 * 1024 * 1024 // 2, "1.5 MB"),
+        (16 * 1024, "16 KB"),
+        (1536, "1.5 KB"),
+        (1000, "1000 bytes"),
+    ],
+)
+def test_size_label(size: int, label: str) -> None:
+    assert size_label(size) == label

@@ -20,11 +20,15 @@ class EntryTooLargeError(ValueError):
 
 
 def size_label(size: int) -> str:
-    """A byte count as whole MB or KB when it is one, otherwise in bytes."""
-    if size % _MB == 0:
-        return f"{size // _MB} MB"
-    if size % 1024 == 0:
-        return f"{size // 1024} KB"
+    """A byte count in MB from 1 MB, in KB from 1 KB, otherwise in bytes.
+
+    A whole count has no decimals (``128 MB``); any other has one (``1.5 MB``).
+    """
+    for unit, name in ((_MB, "MB"), (1024, "KB")):
+        if size >= unit:
+            if size % unit == 0:
+                return f"{size // unit} {name}"
+            return f"{size / unit:.1f} {name}"
     return f"{size} bytes"
 
 

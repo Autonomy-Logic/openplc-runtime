@@ -48,7 +48,7 @@ def test_a_file_over_the_limit_is_refused_with_its_name_and_size(
     safe, _ = analyze_zip(_zip({"program.cpp": b"", "debug-map.json": os.urandom(2 * MB)}))
     assert (safe, build_state.refusals) == (
         False,
-        ["debug-map.json is 2.0 MB, over the 1.0 MB limit per file"],
+        ["debug-map.json is 2 MB, over the 1 MB limit per file"],
     )
 
 
@@ -60,7 +60,7 @@ def test_a_program_over_the_total_limit_is_refused_with_its_size(
     safe, _ = analyze_zip(_zip(files))
     assert (safe, build_state.refusals) == (
         False,
-        ["the program unpacks to 4.0 MB, over the 3.0 MB limit"],
+        ["the program unpacks to 4 MB, over the 3 MB limit"],
     )
 
 
@@ -128,3 +128,22 @@ def test_stored_entries_are_accepted() -> None:
     buf.seek(0)
     safe, _ = analyze_zip(buf)
     assert (safe, build_state.refusals) == (True, [])
+
+
+def test_a_size_that_is_not_whole_is_given_with_one_decimal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(plcapp_management, "MAX_FILE_SIZE", 1 * MB)
+    safe, _ = analyze_zip(_zip({"program.cpp": b"", "debug-map.json": os.urandom(MB + MB // 2)}))
+    assert (safe, build_state.refusals) == (
+        False,
+        ["debug-map.json is 1.5 MB, over the 1 MB limit per file"],
+    )
+
+
+def test_control_characters_in_an_entry_name_are_escaped_in_the_reason_and_the_log() -> None:
+    name = "ok\n[ERROR] Compilation finished.sh"
+    safe, _ = analyze_zip(_zip({"program.cpp": b"", name: b""}))
+    expected = "ok\\n[ERROR] Compilation finished.sh: file type not allowed in a program"
+    assert (safe, build_state.refusals) == (False, [expected])
+    assert build_state.logs == [f"[ERROR] {expected}\n"]

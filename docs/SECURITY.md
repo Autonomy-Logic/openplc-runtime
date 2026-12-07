@@ -152,6 +152,8 @@ C:\Windows\System32
 
 **Entries read before extraction:** `hmi/manifest.json` (limit 1 KB) and `conf/ethercat.json` (limit 16 MB) are read with a bound of one byte past their limit, because `ZipFile.read` decompresses an entry whole before it applies the size the entry declares. An entry over its limit refuses the upload, for example `conf/ethercat.json is over the 16 MB limit`.
 
+**Refusal reasons:** each reason names the entry, and control characters in an entry name are escaped (a newline becomes `\n`) before the reason reaches the build log and `UploadFileFail`, so a crafted name cannot add lines to the log the editor shows.
+
 #### Extension Whitelist
 
 **Blocked Extensions:**

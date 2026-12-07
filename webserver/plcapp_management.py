@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
+import unicodedata
 import zipfile
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -34,6 +35,7 @@ from webserver.retain_config import (
 )
 from webserver.runtimemanager import RuntimeManager
 from webserver.vpp_license_debug import derive_license_path, is_inside_root
+from webserver.zip_entry import size_label
 
 logger, _ = get_logger("runtime", use_buffer=True)
 
@@ -107,11 +109,16 @@ def extracted_names(valid_files: list[zipfile.ZipInfo]) -> list[tuple[zipfile.Zi
     return out
 
 
-def _megabytes(size: int) -> str:
-    return f"{size / (1024 * 1024):.1f} MB"
+def _printable(text: str) -> str:
+    """``text`` with each control character escaped, so a ZIP entry name cannot add log lines."""
+    return "".join(
+        ch.encode("unicode_escape").decode("ascii") if unicodedata.category(ch) == "Cc" else ch
+        for ch in text
+    )
 
 
 def _refuse(reason: str) -> None:
+    reason = _printable(reason)
     logger.warning("%s", reason)
     build_state.log(f"[ERROR] {reason}\n")
     build_state.refusals.append(reason)
@@ -155,8 +162,8 @@ def analyze_zip(zip_path) -> tuple[bool, list]:
             # Check uncompressed size
             if uncompressed_size > MAX_FILE_SIZE:
                 _refuse(
-                    f"{filename} is {_megabytes(uncompressed_size)}, "
-                    f"over the {_megabytes(MAX_FILE_SIZE)} limit per file"
+                    f"{filename} is {size_label(uncompressed_size)}, "
+                    f"over the {size_label(MAX_FILE_SIZE)} limit per file"
                 )
                 safe = False
 
@@ -176,8 +183,8 @@ def analyze_zip(zip_path) -> tuple[bool, list]:
         # Check total size
         if total_size > MAX_TOTAL_SIZE:
             _refuse(
-                f"the program unpacks to {_megabytes(total_size)}, "
-                f"over the {_megabytes(MAX_TOTAL_SIZE)} limit"
+                f"the program unpacks to {size_label(total_size)}, "
+                f"over the {size_label(MAX_TOTAL_SIZE)} limit"
             )
             safe = False
 
