@@ -150,6 +150,8 @@ C:\Windows\System32
 
 **Compression method:** every entry must be stored or deflate. Extraction copies entries in 1 MB chunks, which bounds memory for those two methods only; a bzip2 or LZMA entry of a few hundred bytes can expand by hundreds of MB in a single read, so such entries are refused with `<entry>: compression method <name> not allowed; use stored or deflate`.
 
+**Entries read before extraction:** `hmi/manifest.json` (limit 1 KB) and `conf/ethercat.json` (limit 16 MB) are read with a bound of one byte past their limit, because `ZipFile.read` decompresses an entry whole before it applies the size the entry declares. An entry over its limit refuses the upload, for example `conf/ethercat.json is over the 16 MB limit`.
+
 #### Extension Whitelist
 
 **Blocked Extensions:**
