@@ -58,6 +58,7 @@ from webserver.restapi import (
     restapi_bp,
 )
 from webserver.runtimemanager import RuntimeManager
+from webserver.zip_entry import EntryTooLargeError, read_entry_bounded
 
 logger, _ = get_logger("logger", use_buffer=True)
 
@@ -337,8 +338,15 @@ ETHERDOG_MIN_EDITOR_VERSION = "4.3.2"
 PLC_STOP_TIMEOUT_S = 30.0
 
 
+# Bound on the legacy EtherCAT check's read; real bus configurations are far smaller.
+ETHERCAT_JSON_MAX_BYTES: Final[int] = 16 * 1024 * 1024
+
+
 def _upload_has_legacy_ethercat(zip_file, valid_files) -> bool:
-    """True when the upload's conf/ethercat.json (pre-split format) describes EtherCAT masters."""
+    """True when the upload's conf/ethercat.json (pre-split format) describes EtherCAT masters.
+
+    Raises ``EntryTooLargeError`` when that file is over ``ETHERCAT_JSON_MAX_BYTES``.
+    """
     names = [
         info.filename
         for info in valid_files
@@ -348,7 +356,8 @@ def _upload_has_legacy_ethercat(zip_file, valid_files) -> bool:
         return False
     try:
         with zipfile.ZipFile(zip_file, "r") as zf:
-            text = zf.read(names[0]).decode("utf-8", errors="replace")
+            data = read_entry_bounded(zf, zf.getinfo(names[0]), ETHERCAT_JSON_MAX_BYTES)
+        text = data.decode("utf-8", errors="replace")
     except (zipfile.BadZipFile, KeyError, OSError) as e:
         logger.warning("Could not inspect conf/ethercat.json in the upload: %s", e)
         return False
@@ -401,7 +410,7 @@ def _handle_upload_file(data: dict) -> dict:
     if zip_file.content_length > MAX_FILE_SIZE:
         build_state.status = BuildStatus.FAILED
         return {
-            "UploadFileFail": "File is too large",
+            "UploadFileFail": f"File is too large (limit {MAX_FILE_SIZE // (1024 * 1024)} MB)",
             "CompilationStatus": build_state.status.name,
         }
 
@@ -411,7 +420,9 @@ def _handle_upload_file(data: dict) -> dict:
         if not safe:
             build_state.status = BuildStatus.FAILED
             return {
-                "UploadFileFail": "Uploaded ZIP file failed safety checks",
+                "UploadFileFail": "; ".join(
+                    ["Uploaded ZIP file failed safety checks", *build_state.refusals]
+                ),
                 "CompilationStatus": build_state.status.name,
             }
 
@@ -432,7 +443,13 @@ def _handle_upload_file(data: dict) -> dict:
 
         # Programs built before the EtherCAT configuration split carry one ethercat.json that
         # the runtime no longer reads. Refuse them before anything on the device changes.
-        if _upload_has_legacy_ethercat(zip_file, valid_files):
+        try:
+            legacy_ethercat = _upload_has_legacy_ethercat(zip_file, valid_files)
+        except EntryTooLargeError as e:
+            build_state.status = BuildStatus.FAILED
+            build_state.log(f"[ERROR] {e}\n")
+            return {"UploadFileFail": str(e), "CompilationStatus": build_state.status.name}
+        if legacy_ethercat:
             build_state.status = BuildStatus.FAILED
             return {
                 "UploadFileFail": (

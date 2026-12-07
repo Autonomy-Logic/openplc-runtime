@@ -24,6 +24,7 @@ from webserver.logger import get_logger
 # Share restapi's JWT manager (blacklist + subject lookup) by importing its
 # callbacks. One-way: restapi never imports this module.
 from webserver.restapi import check_if_token_revoked, user_lookup_callback
+from webserver.unixclient import TOO_LONG_REPLY
 from webserver.vpp_license_debug import handle_license_command
 
 logger, _ = get_logger("debug_ws", use_buffer=True)
@@ -314,16 +315,22 @@ def init_debug_websocket(app, unix_client_instance):
                 )
                 return
 
-            if response.startswith("DEBUG:"):
+            if response.startswith("DEBUG:ERROR"):
+                error_msg = response[len("DEBUG:") :] or "Unknown error"
+                logger.warning("Debug error from runtime: %s", error_msg)
+                emit("debug_response", {"success": False, "error": error_msg})
+            elif response.startswith("DEBUG:"):
                 response_hex = response[6:].strip()
                 logger.debug("Debug response: %s", response_hex)
                 emit("debug_response", {"success": True, "data": response_hex})
-            elif response.startswith("DEBUG:ERROR"):
-                error_msg = (
-                    response.split(":", 2)[2] if len(response.split(":")) > 2 else "Unknown error"
+            elif response == TOO_LONG_REPLY:
+                logger.warning(
+                    "Debug command too long for the runtime (%d bytes)", len(command_hex)
                 )
-                logger.warning("Debug error from runtime: %s", error_msg)
-                emit("debug_response", {"success": False, "error": error_msg})
+                emit(
+                    "debug_response",
+                    {"success": False, "error": "Debug command too long; request fewer variables"},
+                )
             else:
                 logger.warning("Unexpected response format: %s", response)
                 emit(

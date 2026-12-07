@@ -400,3 +400,25 @@ def test_a_non_license_command_still_needs_the_core(socketio, app, admin_token):
     response = _command(ws, "41 00 00")
     assert response["success"] is False
     assert response["error"] == "Runtime not connected"
+
+
+# ---------------------------------------------------------------------------
+# 5. How the core's reply reaches the editor
+# ---------------------------------------------------------------------------
+
+
+def test_a_debug_error_from_the_core_reaches_the_editor_as_an_error(socketio, app, admin_token):
+    dws._unix_client = _FakeUnixClient(response="DEBUG:ERROR_BAD_FC")
+    ws = _connect(socketio, app, token=admin_token)
+
+    assert _command(ws, "41 00 00") == {"success": False, "error": "ERROR_BAD_FC"}
+
+
+def test_a_debug_read_too_long_for_the_core_asks_for_fewer_variables(socketio, app, admin_token):
+    dws._unix_client = _FakeUnixClient(response="COMMAND:ERROR_TOO_LONG")
+    ws = _connect(socketio, app, token=admin_token)
+
+    assert _command(ws, "41 00 00") == {
+        "success": False,
+        "error": "Debug command too long; request fewer variables",
+    }

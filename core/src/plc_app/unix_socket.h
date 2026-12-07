@@ -12,6 +12,8 @@
 #define COMMAND_BUFFER_SIZE 8192
 #define MAX_RESPONSE_SIZE 65536
 #define MAX_CLIENTS 1
+/* Reply to a command line longer than COMMAND_BUFFER_SIZE - 1 bytes. */
+#define UNIX_SOCKET_TOO_LONG_REPLY "COMMAND:ERROR_TOO_LONG\n"
 
 int setup_unix_socket(void);
 void close_unix_socket(int server_fd);
