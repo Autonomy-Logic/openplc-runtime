@@ -27,14 +27,10 @@ extern volatile sig_atomic_t keep_running;
 
 static plugin_driver_t *g_plugin_driver = NULL;
 
-#ifndef MSG_NOSIGNAL
-#define MSG_NOSIGNAL 0
-#endif
-
-/* Reply on the command socket; a client gone meanwhile yields EPIPE, not SIGPIPE. */
+/* Reply on the command socket, whole; a client gone meanwhile yields EPIPE, not SIGPIPE. */
 static void send_reply(int client_fd, const char *reply, size_t len)
 {
-    if (send(client_fd, reply, len, MSG_NOSIGNAL) <= 0)
+    if (send_command_reply(client_fd, reply, len) != 0)
     {
         log_error("Error writing on unix socket: %s", strerror(errno));
     }

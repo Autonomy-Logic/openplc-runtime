@@ -4,7 +4,12 @@
 #include "command_line.h"
 
 #include <errno.h>
+#include <sys/socket.h>
 #include <unistd.h>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 
 /* Read up to and including the next '\n'. Returns 1 when found, 0 on EOF, -1 on error. */
 static int discard_to_newline(int fd)
@@ -42,8 +47,8 @@ ssize_t read_command_line(int fd, char *buffer, size_t max_length)
             return -1;
         if (n == 0)
         {
-            buffer[total] = '\0';
-            return (ssize_t)total;
+            buffer[0] = '\0';
+            return 0;
         }
         if (ch == '\n')
         {
@@ -60,4 +65,24 @@ ssize_t read_command_line(int fd, char *buffer, size_t max_length)
         }
         buffer[total++] = ch;
     }
+}
+
+int send_command_reply(int fd, const char *reply, size_t len)
+{
+    if (reply == NULL && len > 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    size_t sent = 0;
+    while (sent < len)
+    {
+        ssize_t n = send(fd, reply + sent, len - sent, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return -1;
+        sent += (size_t)n;
+    }
+    return 0;
 }
