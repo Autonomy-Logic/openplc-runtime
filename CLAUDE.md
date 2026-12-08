@@ -101,7 +101,8 @@ cd bootloader && test -z "$(gofmt -l .)" && go vet ./... && go test -race -count
 - CI (`.github/workflows/tests.yml`, on PRs, pushes to `development`/`main` and manual dispatch): gofmt,
   go vet and `go test -race` for `bootloader/`; pytest on Python 3.13 over `tests/pytest` excluding the `plugins`,
   `modbus_master` and `modbus_slave` suites (red on the base branch), plus the named plugin suites known
-  green; shellcheck on `install.sh`, `scripts/install-docker.sh`, `windows/provision-msys2.sh` and
+  green; shellcheck on `install.sh`, `scripts/install-docker.sh`, `windows/provision-msys2.sh`,
+  `windows/install-msys2-packages.sh` and
   `tests/integration/harness.sh`, `scripts/verify-base-image.sh`, `scripts/publish-plan.sh`, `scripts/lib/` and
   `tests/image/`;
   `tests/image/run.sh` (static image checks, the base check and publish plan scripts against fake `gh` and
@@ -230,7 +231,8 @@ State management: `core/src/plc_app/plc_state_manager.cpp`
 - `build/` - CMake output (`plc_main` executable, `libplc_*.so` libraries)
 - `venvs/` - Python virtual environments (runtime + per-plugin)
 - `bootloader/` - Go service that starts and maintains the runtime container and stays reachable to install a new runtime version
-- `windows/` - Windows installer (MSYS2 + Inno Setup)
+- `windows/` - Windows installer (MSYS2 + Inno Setup); its build pins the MSYS2 base and every package
+  (`windows/msys2-packages.lock`, `windows/README.md`, "Pinned MSYS2 versions")
 - `docs/` - Detailed documentation
 
 ## Compilation Flow

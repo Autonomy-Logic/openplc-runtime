@@ -169,6 +169,7 @@ jobs:
             tests/pytest/plugins/opcua/test_read_status.py \
             tests/pytest/plugins/opcua/test_logger_lifetime.py \
             tests/pytest/plugins/opcua/test_stop_lifecycle.py \
+            tests/pytest/plugins/opcua/test_handshake.py \
             tests/pytest/plugins/test_safe_buffer_access_invalidate.py \
             tests/pytest/plugins/test_vpp_license_delivery.py \
             tests/pytest/plugins/test_vpp_sibling_delivery.py \
@@ -184,7 +185,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
           shellcheck -S warning install.sh scripts/install-docker.sh scripts/hardware-id.sh \
-            windows/provision-msys2.sh tests/integration/harness.sh
+            windows/provision-msys2.sh windows/install-msys2-packages.sh tests/integration/harness.sh
           shellcheck -S warning -x scripts/verify-base-image.sh scripts/publish-plan.sh scripts/lib/*.sh tests/image/*.sh \
             tests/image/fixtures/install/bin/* tests/image/fixtures/install/venv-tool tests/image/fixtures/install/linux-host.sh
 
