@@ -1058,6 +1058,22 @@ void *plc_cycle_thread(void *arg)
                  plc_tasks[fastest_idx].priority);
     }
 
+    if (plc_task_count > 0)
+    {
+        int *task_fifo = static_cast<int *>(std::malloc(plc_task_count * sizeof(int)));
+        if (task_fifo)
+        {
+            for (size_t i = 0; i < plc_task_count; ++i)
+                task_fifo[i] = plc_task_fifo_priority(plc_tasks[i].priority, nullptr);
+            mqtt_service_follow_tasks(task_fifo, plc_task_count);
+            std::free(task_fifo);
+        }
+        else
+        {
+            log_warn("MQTT service priority not updated for this program: out of memory");
+        }
+    }
+
     /* Spawn task threads. On partial failure (pthread_create succeeds
      * for 0..i-1, fails at i): flip state to ERROR, post every
      * surviving thread's release so it wakes, join them, free the

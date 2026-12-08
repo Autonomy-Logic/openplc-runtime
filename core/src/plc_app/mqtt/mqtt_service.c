@@ -574,6 +574,12 @@ const openplc_mqtt_ops *mqtt_service_ops(void)
     return atomic_load_explicit(&g_running, memory_order_acquire) ? &g_ops : NULL;
 }
 
+void mqtt_service_follow_tasks(const int *task_fifo, size_t count)
+{
+    if (atomic_load_explicit(&g_running, memory_order_acquire))
+        netsvc_host_follow_tasks(&g_host, task_fifo, count);
+}
+
 void mqtt_service_close_all(void)
 {
     if (g_init_result != 0)

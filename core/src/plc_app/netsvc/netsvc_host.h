@@ -52,11 +52,19 @@ extern "C"
         void *ctx;
         char name[16];
         netsvc_poll_set set;
+        /** Lowest priority a task of the running program got on Windows, 0 before any program;
+         * written by netsvc_host_follow_tasks. */
+        atomic_int task_floor;
+        /** task_floor value the service thread last applied; service thread only. */
+        int applied_floor;
+        /** Base priority of the Windows process priority class; service thread only. */
+        int win_base;
     } netsvc_host;
 
     /**
-     * Creates the service thread below the PLC task threads: SCHED_OTHER on Linux,
-     * THREAD_PRIORITY_BELOW_NORMAL on Windows (MSYS2), and logs the priority it got.
+     * Creates the service thread below the PLC task threads: SCHED_OTHER on Linux;
+     * on Windows (MSYS2) THREAD_PRIORITY_BELOW_NORMAL until a program starts, then
+     * as netsvc_host_follow_tasks sets. Logs the priority it got.
      * Each iteration collects sockets, waits at most NETSVC_MAX_WAIT_MS and services.
      *
      * @param host Host to start; not running.
@@ -67,6 +75,21 @@ extern "C"
      */
     int netsvc_host_start(netsvc_host *host, const char *name, const netsvc_host_ops *ops,
                           void *ctx);
+
+    /**
+     * Program start: on Windows (MSYS2) the service thread moves, within one
+     * iteration, one Windows level below the lowest level the program's task
+     * threads get from their SCHED_FIFO priorities through Cygwin's mapping, and
+     * never below THREAD_PRIORITY_IDLE. A priority Cygwin refuses (above 32)
+     * leaves a task at the level it inherits from the calling thread. On Linux the
+     * service stays SCHED_OTHER, below every SCHED_FIFO task, and this does nothing.
+     *
+     * @param host A started host.
+     * @param task_fifo The SCHED_FIFO priority of each task (plc_task_fifo_priority).
+     * @param count Number of tasks; 0 does nothing.
+     * Call it from the thread that creates the task threads, before it creates them.
+     */
+    void netsvc_host_follow_tasks(netsvc_host *host, const int *task_fifo, size_t count);
 
     /** Asks the service thread to finish its iteration and joins it; does nothing when not started.
      */

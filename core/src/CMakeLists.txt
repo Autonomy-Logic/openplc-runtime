@@ -64,6 +64,7 @@ add_executable(plc_main
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/client_tcp_udp.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_clock.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_host.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_priority.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_resolver.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_tcp.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_text.c

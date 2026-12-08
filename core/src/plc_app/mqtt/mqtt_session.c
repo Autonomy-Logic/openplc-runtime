@@ -289,7 +289,7 @@ static void send_connect(mqtt_connection *c, uint64_t now)
     }
     c->phase = MQTT_PHASE_MQTT_CONNECTING;
     if (flush_out(c, now) != 0)
-        fail_connection(c, OPENPLC_MQTT_ERR_CONNECTION_LOST, now);
+        fail_connection(c, OPENPLC_MQTT_ERR_BROKER_UNREACHABLE, now);
 }
 
 /** Tries the resolved addresses from `addr_index` until a TCP connect starts. */
@@ -561,18 +561,19 @@ static read_result read_incoming(mqtt_connection *c, uint64_t now)
     return READ_OK;
 }
 
-/** Waits for the CONNACK within the attempt's deadline. */
+/** Waits for the CONNACK within the attempt's deadline; a close, reset or timeout before it is
+ * BROKER_UNREACHABLE. */
 static void step_mqtt_connecting(mqtt_connection *c, uint64_t now)
 {
     if (flush_out(c, now) != 0)
     {
-        fail_connection(c, OPENPLC_MQTT_ERR_CONNECTION_LOST, now);
+        fail_connection(c, OPENPLC_MQTT_ERR_BROKER_UNREACHABLE, now);
         return;
     }
     read_result r = read_incoming(c, now);
     if (r == READ_LOST)
     {
-        fail_connection(c, OPENPLC_MQTT_ERR_CONNECTION_LOST, now);
+        fail_connection(c, OPENPLC_MQTT_ERR_BROKER_UNREACHABLE, now);
         return;
     }
     if (r == READ_VIOLATION)

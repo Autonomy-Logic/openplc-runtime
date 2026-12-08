@@ -5,6 +5,7 @@
 #define MQTT_SERVICE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "include/openplc_mqtt_bind.h"
@@ -25,6 +26,17 @@ extern "C"
     /** The operations table symbols_init binds into a program; NULL while the service is not
      * running. */
     const openplc_mqtt_ops *mqtt_service_ops(void);
+
+    /**
+     * Program start: moves the service thread below the program's task threads on
+     * Windows, as netsvc_host_follow_tasks describes; does nothing while the service
+     * is not running.
+     *
+     * @param task_fifo The SCHED_FIFO priority of each task (plc_task_fifo_priority).
+     * @param count Number of tasks.
+     * Call it from the thread that creates the task threads, before it creates them.
+     */
+    void mqtt_service_follow_tasks(const int *task_fifo, size_t count);
 
     /**
      * Stop path: closes every connection without waiting for the network, sending

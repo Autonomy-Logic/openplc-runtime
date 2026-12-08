@@ -251,6 +251,8 @@ Protocol-neutral parts the MQTT client runs on:
   reads from `QueryPerformanceCounter`). Every MQTT and network service timer reads it. Test builds
   (`OPENPLC_MQTT_TEST_HOOKS`) can replace it with `netsvc_test_set_clock`.
 - `netsvc_text.h`: `netsvc_escape` for untrusted text in a log line, `netsvc_secure_zero` for secrets.
+- `netsvc_priority.h`: the Cygwin priority mapping the service uses to stay below the program's task
+  threads on Windows ([Thread Priorities](#thread-priorities)).
 
 ### Sessions (`core/src/plc_app/mqtt/`)
 
@@ -266,8 +268,9 @@ Protocol-neutral parts the MQTT client runs on:
   An empty `CLIENT_ID` becomes `openplc` and 16 characters of `[0-9A-Za-z]`, random per process and
   stable for the life of the slot. TLS and client certificates answer `NOT_SUPPORTED_ON_TARGET` and
   nothing is sent.
-- Errors: name lookup failed 1, TCP refused or no CONNACK within the timeout 2, CONNACK 1 to 3 is 20 and
-  4 or 5 is 3, a drop or a keep-alive without PINGRESP within 10 s is 19, an unexpected packet is 16.
+- Errors: name lookup failed 1; TCP refused, a close or reset before CONNACK, or no CONNACK within the
+  timeout 2; CONNACK 1 to 3 is 20 and 4 or 5 is 3; a drop after CONNACK or a keep-alive without
+  PINGRESP within 10 s is 19; an unexpected packet is 16.
   While enabled, a failed or lost connection is tried again 1 s later.
 - Publish: QoS 0 and 1. Not connected answers `NOT_CONNECTED` at once and the message is never sent.
   A QoS 1 publish not acknowledged within 10 s of its start ends with `ACK_TIMEOUT`. A publish still in
@@ -305,27 +308,33 @@ The service thread and its lookup threads run below the PLC task threads, with 2
 | Platform | PLC task threads | MQTT service thread |
 | --- | --- | --- |
 | Linux | SCHED_FIFO 1 to 49 (49 - IEC priority) | SCHED_OTHER |
-| Windows (MSYS2) | Windows priority from the IEC priority, table below | THREAD_PRIORITY_BELOW_NORMAL |
+| Windows (MSYS2) | Windows priority from the IEC priority, table below | One level below the program's lowest task, table below |
 
 On Windows the runtime runs on the Cygwin layer of MSYS2, whose `pthread_setschedparam` takes SCHED_FIFO
 priorities 1 to 32 only and maps a priority p to the Windows level p / 2 - 8 in the normal priority
 class, clamped to LOWEST..HIGHEST, with 1 as IDLE and 15 as TIME_CRITICAL (`winsup/cygwin/sched.cc`).
-The PLC task threads (`plc_task_fifo_priority`) therefore get:
+The PLC task threads (`plc_task_fifo_priority`) therefore get, in the normal priority class:
 
-| IEC priority | SCHED_FIFO asked | Windows thread priority |
-| --- | --- | --- |
-| 0 to 16 | 49 to 33, refused by Cygwin | NORMAL, inherited |
-| 17 to 19 | 32 to 30 | TIME_CRITICAL |
-| 20 to 29 | 29 to 20 | HIGHEST |
-| 30 and 31 | 19 and 18 | ABOVE_NORMAL |
-| 32 and 33 | 17 and 16 | NORMAL |
-| 34 and 35 | 15 and 14 | BELOW_NORMAL |
-| 36 to 45 | 13 to 4 | LOWEST |
-| 46 to 48 | 3 to 1 | IDLE |
+| IEC priority | SCHED_FIFO asked | Windows thread priority | MQTT service when it is the program's lowest task |
+| --- | --- | --- | --- |
+| 0 to 16 | 49 to 33, refused by Cygwin | NORMAL, inherited | BELOW_NORMAL |
+| 17 to 19 | 32 to 30 | TIME_CRITICAL | HIGHEST |
+| 20 to 29 | 29 to 20 | HIGHEST | ABOVE_NORMAL |
+| 30 and 31 | 19 and 18 | ABOVE_NORMAL | NORMAL |
+| 32 and 33 | 17 and 16 | NORMAL | BELOW_NORMAL |
+| 34 and 35 | 15 and 14 | BELOW_NORMAL | LOWEST |
+| 36 to 45 | 13 to 4 | LOWEST | IDLE |
+| 46 to 48 | 3 to 1 | IDLE | IDLE, level with the task |
 
-The service thread lowers itself two POSIX steps below the NORMAL it inherits, to BELOW_NORMAL, and
-logs the priority it got. It is below the tasks of IEC priority 0 to 33, level with 34 and 35, and
-above 36 to 48. These figures come from the Cygwin source, not from a Windows measurement.
+The service thread starts at BELOW_NORMAL, one level below the NORMAL it inherits. On each program
+start, before the task threads are created, `plc_cycle_thread` passes every task's SCHED_FIFO priority
+to `mqtt_service_follow_tasks`; within one service iteration the service thread moves one Windows level
+below the lowest level any task gets, never below IDLE (`netsvc_cygwin_priority_below` in
+`netsvc/netsvc_priority.c`, which mirrors the Cygwin mapping), and logs its level and the lowest task's.
+A task whose priority Cygwin refuses counts at the level of the thread that creates it. The base of the
+process priority class is read at start-up from the level Cygwin reports for POSIX priority 4, so the
+same rule holds outside the normal class. These figures come from the Cygwin source, not from a Windows
+measurement; the measured figures come from a manual test on Windows.
 
 ## Security Architecture
 
