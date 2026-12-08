@@ -33,6 +33,7 @@ extern "C" {
 #include "debug_write_journal.h"
 #include "image_tables.h"
 #include "journal_buffer.h"
+#include "mqtt/mqtt_service.h"
 #include "plc_retain.h"
 #include "plc_state_manager.h"
 #include "plc_switch.h"
@@ -1634,6 +1635,9 @@ static int unload_plc_program_locked(PluginManager *pm)
         pthread_mutex_unlock(&state_mutex);
 
         pthread_join(plc_thread, NULL);
+
+        mqtt_service_close_all();
+        symbols_mqtt_unbind();
 
         /* Commit retained values: AFTER the join (consistent snapshot)
          * and BEFORE plugin_driver_stop (plugin-backed stores need to

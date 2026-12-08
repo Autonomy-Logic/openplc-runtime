@@ -18,6 +18,9 @@ pkg_check_modules(PYTHON REQUIRED python3-embed)
 # scripts/compile.sh when building the .so.
 include_directories(${CMAKE_SOURCE_DIR}/core/src/plc_app
                     ${CMAKE_SOURCE_DIR}/core/src/plc_app/utils
+                    ${CMAKE_SOURCE_DIR}/core/src/plc_app/mqtt/coreMQTT/source/include
+                    ${CMAKE_SOURCE_DIR}/core/src/plc_app/mqtt/coreMQTT/source/interface
+                    ${CMAKE_SOURCE_DIR}/core/src/plc_app/mqtt
                     ${CMAKE_SOURCE_DIR}/core/generated/plc_lib
                     ${CMAKE_SOURCE_DIR}/core/generated/plc_lib/lib
                     ${PYTHON_INCLUDE_DIRS})
@@ -59,6 +62,14 @@ add_executable(plc_main
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/command_line.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/debug_handler.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/client_tcp_udp.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_clock.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_host.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_resolver.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_tcp.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_text.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/mqtt/mqtt_service.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/mqtt/mqtt_session.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/mqtt/coreMQTT/source/core_mqtt_serializer.c
 )
 
 # Link against shared library

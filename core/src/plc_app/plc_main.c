@@ -18,6 +18,7 @@
 
 #include "../drivers/plugin_driver.h"
 #include "image_tables.h"
+#include "mqtt/mqtt_service.h"
 #include "plc_boot.h"
 #include "plc_state_manager.h"
 #include "plcapp_manager.h"
@@ -223,6 +224,11 @@ int main(int argc, char *argv[])
         }
     }
 
+    if (mqtt_service_start() == 0)
+        symbols_set_mqtt_ops(mqtt_service_ops());
+    else
+        log_error("[mqtt] service not started; MQTT blocks answer NOT_SUPPORTED_ON_TARGET");
+
     if (dispatcher_stats_init(&plc_dispatcher_stats) != 0)
     {
         log_error("Failed to initialize dispatcher statistics");
@@ -253,6 +259,7 @@ int main(int argc, char *argv[])
     // Order matters: program (which calls plugin_driver_stop) must
     // tear down BEFORE the driver is destroyed.
     plc_state_manager_cleanup();
+    mqtt_service_stop();
 
     if (plugin_driver)
     {

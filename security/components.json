@@ -21,6 +21,24 @@
     },
     {
       "type": "library",
+      "name": "coreMQTT",
+      "version": "2.3.1",
+      "purl": "pkg:github/FreeRTOS/coreMQTT@v2.3.1",
+      "supplier": { "name": "Amazon.com, Inc. or its affiliates" },
+      "licenses": [{ "license": { "id": "MIT" } }],
+      "externalReferences": [{ "type": "vcs", "url": "https://github.com/FreeRTOS/coreMQTT" }],
+      "properties": [
+        { "name": "openplc:origin", "value": "vendored" },
+        { "name": "openplc:location", "value": "core/src/plc_app/mqtt/coreMQTT" },
+        { "name": "openplc:licenseSource", "value": "core/src/plc_app/mqtt/coreMQTT/LICENSE and the SPDX-License-Identifier headers" }
+      ],
+      "versionFrom": {
+        "file": "core/src/plc_app/mqtt/coreMQTT/source/include/core_mqtt.h",
+        "pattern": "MQTT_LIBRARY_VERSION\\s+\"v(\\d+)\\.(\\d+)\\.(\\d+)\""
+      }
+    },
+    {
+      "type": "library",
       "name": "snap7",
       "version": "1.4.3",
       "purl": "pkg:generic/snap7@1.4.3?download_url=https://sourceforge.net/projects/snap7/",

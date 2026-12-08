@@ -146,6 +146,12 @@ namespace {
         return rc;
     }
 
+    /* MQTT operations bound into each program, set once at start-up. */
+    const openplc_mqtt_ops *g_mqtt_ops = nullptr;
+
+    /* The loaded program's openplc_mqtt_bind while its bridge is bound. */
+    int (*ext_openplc_mqtt_bind)(const openplc_mqtt_ops *, uint32_t) = nullptr;
+
     /* Optional lookups use the quiet variant so an older .so missing a
      * newer symbol does not spam dlsym errors. */
     void *resolve(PluginManager *pm, const char *name, bool required)
@@ -324,9 +330,40 @@ extern "C" int symbols_init(PluginManager *pm)
         log_info("[python] loader logging callbacks initialized");
     }
 
+    *(void **)&ext_openplc_mqtt_bind = resolve(pm, "openplc_mqtt_bind", false);
+    if (ext_openplc_mqtt_bind)
+    {
+        if (ext_openplc_mqtt_bind(g_mqtt_ops, OPENPLC_MQTT_API_VERSION) != 0)
+        {
+            log_error("[mqtt] the program refused MQTT API version %d; its MQTT blocks answer "
+                      "NOT_SUPPORTED_ON_TARGET",
+                      OPENPLC_MQTT_API_VERSION);
+            ext_openplc_mqtt_bind = nullptr;
+        }
+        else if (!g_mqtt_ops)
+        {
+            log_warn("[mqtt] the MQTT service is not running; MQTT blocks answer "
+                     "NOT_SUPPORTED_ON_TARGET");
+        }
+    }
+
     log_info("[strucpp] symbols resolved (config=%p, debug=hier)",
              (void *)g_config_ptr);
     return 0;
+}
+
+extern "C" void symbols_set_mqtt_ops(const openplc_mqtt_ops *ops)
+{
+    g_mqtt_ops = ops;
+}
+
+extern "C" void symbols_mqtt_unbind(void)
+{
+    if (ext_openplc_mqtt_bind)
+    {
+        ext_openplc_mqtt_bind(nullptr, OPENPLC_MQTT_API_VERSION);
+        ext_openplc_mqtt_bind = nullptr;
+    }
 }
 
 // Adapter letting located_globals.c read locatedVars[i].pointer without knowing
