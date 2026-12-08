@@ -77,12 +77,22 @@ jobs:
       # produce a payload with no runtime in it. Relying on the script's own
       # platform detection means a change to that detection silently breaks
       # this build, so the intent is stated here where it is needed.
-      # The pinned packages satisfy install.sh, so it upgrades nothing.
+      # install.sh upgrades MSYS2 when a package it asks for is missing: the
+      # package set must be the same after it as before.
       - name: Install OpenPLC Runtime using install.sh
         shell: pwsh
         run: |
+          $before = & "$env:MSYS2_ROOT\usr\bin\bash.exe" -lc "pacman -Q"
           & "$env:MSYS2_ROOT\usr\bin\bash.exe" -leo pipefail -c "./install.sh --native"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $after = & "$env:MSYS2_ROOT\usr\bin\bash.exe" -lc "pacman -Q"
+          $changed = Compare-Object $before $after
+          if (-not $before -or $changed) {
+            $changed | ForEach-Object { Write-Host "$($_.SideIndicator) $($_.InputObject)" }
+            Write-Host "::error::install.sh changed the pinned MSYS2 packages -- add what it needs to windows/msys2-packages.lock"
+            exit 1
+          }
+          Write-Host "MSYS2 packages unchanged by install.sh ($($before.Count))"
 
       # The payload is assembled by copying whatever is on disk, with no idea
       # what produced it. This is the check that a native build actually

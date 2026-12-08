@@ -1315,10 +1315,8 @@ static int prepare_socket_dir(void)
     }
     struct stat st;
     bool ok = fstat(dfd, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid();
-#if defined(__CYGWIN__)
-    /* MSYS2 "noacl" mounts keep no permission bits: the mode is not set or checked. */
-    (void)fchmod(dfd, S_IRWXU);
-#else
+#if !defined(__CYGWIN__)
+    /* Not on MSYS2: its "noacl" mounts keep no permission bits to set or check. */
     ok = ok && fchmod(dfd, S_IRWXU) == 0;
 #endif
     close(dfd);

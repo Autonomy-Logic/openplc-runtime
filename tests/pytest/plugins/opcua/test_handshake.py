@@ -13,7 +13,7 @@ import socket
 from datetime import datetime, timezone
 
 from asyncua import Client, Server, ua
-from opcua_utils import data_value_status, make_data_value
+from opcua_utils import make_data_value
 
 
 def _free_port() -> int:
@@ -43,10 +43,10 @@ def test_make_data_value_sets_value_status_and_timestamps():
     status = ua.StatusCode(ua.StatusCodes.BadNoDataAvailable)
     dv = make_data_value(ua.Variant(7, ua.VariantType.Int16), status, now, now)
     assert dv.Value.Value == 7
-    assert data_value_status(dv).value == ua.StatusCodes.BadNoDataAvailable
+    assert dv.StatusCode.value == ua.StatusCodes.BadNoDataAvailable
     assert dv.SourceTimestamp == now and dv.ServerTimestamp == now
 
 
 def test_make_data_value_without_a_value_keeps_the_status():
     dv = make_data_value(None, ua.StatusCode(ua.StatusCodes.BadInternalError))
-    assert data_value_status(dv).value == ua.StatusCodes.BadInternalError
+    assert dv.StatusCode.value == ua.StatusCodes.BadInternalError

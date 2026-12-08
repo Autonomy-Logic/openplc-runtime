@@ -79,7 +79,8 @@ cannot serve leaves the HMI out of date.
 - output: `build/hmi/libhmi_plugin.so`; `hmi/client/*` is copied to `build/hmi/client/`. The build
   goes to `build/hmi.new` and replaces `build/hmi` only when it succeeds;
 - on Windows the folder of a loaded plugin cannot be renamed: when the rename of `build/hmi` fails,
-  the old `libhmi_plugin.so` is moved aside and removed, then the rename is tried again;
+  the old `libhmi_plugin.so` is moved out of the folder and the rename is tried again; when that
+  fails too, the file is put back and the build fails with the installed HMI as it was;
 - a failed build (program or HMI) changes nothing on the device: the PLC is not stopped, the running
   program's `.so` is not replaced and the installed HMI stays;
 - seal: `build/hmi/hmi.seal`, one line per file, `<sha256 hex>  <path relative to build/hmi>`, covering

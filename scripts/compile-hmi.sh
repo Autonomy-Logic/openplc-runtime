@@ -123,13 +123,17 @@ for f in "$HMI_OUT/client"/*; do
     seal_file "client/$(basename "$f")"
 done
 mv "$SEAL_TMP" "$HMI_OUT/hmi.seal"
-rm -rf "$HMI_DEST.old"
+rm -rf "$HMI_DEST.old" "$HMI_DEST.plugin.old"
 if [ -d "$HMI_DEST" ] && ! mv "$HMI_DEST" "$HMI_DEST.old" 2> /dev/null; then
     # Windows does not rename the folder of a loaded plugin: the file is moved
-    # aside and removed first, which it allows, and the rename is tried again.
-    mv "$HMI_DEST/libhmi_plugin.so" "$HMI_DEST/libhmi_plugin.so.old"
-    rm -f "$HMI_DEST/libhmi_plugin.so.old"
-    mv "$HMI_DEST" "$HMI_DEST.old"
+    # out of it first, and put back when the folder still cannot be renamed.
+    mv "$HMI_DEST/libhmi_plugin.so" "$HMI_DEST.plugin.old"
+    if ! mv "$HMI_DEST" "$HMI_DEST.old"; then
+        mv "$HMI_DEST.plugin.old" "$HMI_DEST/libhmi_plugin.so"
+        echo "[ERROR] Cannot replace $HMI_DEST: the installed HMI is kept." >&2
+        exit 5
+    fi
+    rm -f "$HMI_DEST.plugin.old"
 fi
 mv "$HMI_OUT" "$HMI_DEST"
 rm -rf "$HMI_DEST.old"

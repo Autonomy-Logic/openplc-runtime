@@ -27,6 +27,14 @@ def test_the_workflow_installs_a_pinned_msys2_and_checks_its_python():
     assert "C:\\msys64" not in text
 
 
+def test_the_workflow_fails_when_install_sh_changes_the_packages():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    install = text.index("./install.sh --native")
+    assert text.rfind('"pacman -Q"', 0, install) != -1
+    assert text.find('"pacman -Q"', install) != -1
+    assert "Compare-Object $before $after" in text
+
+
 def test_the_lock_pins_every_package_with_a_sha256_and_the_checked_python():
     text = WORKFLOW.read_text(encoding="utf-8")
     bundled = re.search(r'BUNDLED_PYTHON: "(3\.\d+)"', text).group(1)

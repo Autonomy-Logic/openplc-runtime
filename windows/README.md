@@ -28,7 +28,8 @@ The workflow:
 2. Installs the exact packages listed in `msys2-packages.lock` (GCC, Python, CMake, etc.) with
    `install-msys2-packages.sh`, each checked against its SHA-256, and stops when the Python it gets
    is not the version named by `BUNDLED_PYTHON`
-3. Builds the OpenPLC Runtime
+3. Builds the OpenPLC Runtime with `install.sh --native`, and stops when that changed any MSYS2
+   package (`pacman -Q` before and after)
 4. Creates a Python virtual environment with all dependencies
 5. Packages everything into an Inno Setup installer
 6. Uploads the installer to GitHub Releases (for tag pushes)

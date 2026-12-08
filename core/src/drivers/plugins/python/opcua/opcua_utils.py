@@ -4,7 +4,6 @@
 """OPC-UA plugin utility functions."""
 
 import ctypes
-import dataclasses
 import os
 import sys
 from datetime import datetime
@@ -25,32 +24,14 @@ except ImportError:
 # TIME-related datatypes that use IEC_TIMESPEC structure
 TIME_DATATYPES = frozenset(["TIME", "DATE", "TOD", "DT"])
 
-# asyncua 1 names the DataValue status field StatusCode_, asyncua 2 StatusCode.
-_STATUS_FIELD = next(
-    f.name for f in dataclasses.fields(ua.DataValue) if f.name in ("StatusCode", "StatusCode_")
-)
-
-
 def make_data_value(
     value: ua.Variant | None,
     status: ua.StatusCode,
     source_timestamp: datetime | None = None,
     server_timestamp: datetime | None = None,
 ) -> ua.DataValue:
-    """A DataValue with its status, on either asyncua major version."""
-    fields: dict[str, object] = {
-        "Value": value,
-        _STATUS_FIELD: status,
-        "SourceTimestamp": source_timestamp,
-        "ServerTimestamp": server_timestamp,
-    }
-    return ua.DataValue(**fields)
-
-
-def data_value_status(data_value: ua.DataValue) -> ua.StatusCode:
-    """The status of a DataValue, on either asyncua major version."""
-    status: ua.StatusCode = getattr(data_value, _STATUS_FIELD)
-    return status
+    """A DataValue with its status. By position: asyncua 2 renamed the StatusCode_ field."""
+    return ua.DataValue(value, status, source_timestamp, server_timestamp)
 
 
 def default_for_opcua(datatype: str) -> Any:
