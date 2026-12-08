@@ -12,10 +12,14 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 CXX="${CXX:-c++}"
-CXXFLAGS="-std=c++17 -Wall -Wextra -Wno-unused-parameter -g"
+CXXFLAGS="-std=c++17 -Wall -Wextra -Wno-unused-parameter -g -DOPENPLC_MQTT_TEST_HOOKS"
 # Python headers: plugin_driver.h includes Python.h.
 PY_INCLUDE=$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["include"])')
-INCLUDES="-Icore/src/plc_app -Icore/src -I$PY_INCLUDE"
+# MQTT: the vendored coreMQTT headers and our core_mqtt_config.h.
+MQTT_INCLUDES="-Icore/src/plc_app/mqtt/coreMQTT/source/include -Icore/src/plc_app/mqtt/coreMQTT/source/interface -Icore/src/plc_app/mqtt"
+INCLUDES="-Icore/src/plc_app -Icore/src -I$PY_INCLUDE $MQTT_INCLUDES"
+# A dependency pattern that matches no file adds nothing (the MQTT entries glob C and C++ sources).
+shopt -s nullglob
 
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
@@ -32,6 +36,9 @@ TESTS=(
   "tests/host/test_plugin_seal.cpp:core/src/drivers/vpp_plugin_seal.c"
   "tests/host/test_plc_switch_gate.cpp:core/src/plc_app/plc_switch.c"
   "tests/host/test_command_line.cpp:core/src/plc_app/command_line.c"
+  "tests/host/mqtt/test_mqtt_contract_pin.cpp:"
+  "tests/host/mqtt/test_mqtt_bridge.cpp:core/src/plc_app/mqtt_bridge.c"
+  "tests/host/mqtt/test_mqtt_session.cpp:core/src/plc_app/mqtt_bridge.c:core/src/plc_app/netsvc/*.c:core/src/plc_app/netsvc/*.cpp:core/src/plc_app/mqtt/*.c:core/src/plc_app/mqtt/*.cpp:core/src/plc_app/mqtt/coreMQTT/source/*.c"
 )
 
 failures=0
@@ -47,7 +54,7 @@ for entry in "${TESTS[@]}"; do
     if [[ "$dep" == *.c ]]; then
       obj="$OUT/$(basename "$dep" .c).o"
       # shellcheck disable=SC2086
-      ${CC:-cc} -std=gnu11 -Wall -Wextra -g $INCLUDES -c "$dep" -o "$obj" || { objs=(); break; }
+      ${CC:-cc} -std=gnu11 -Wall -Wextra -g -DOPENPLC_MQTT_TEST_HOOKS $INCLUDES -c "$dep" -o "$obj" || { objs=(); break; }
       objs+=("$obj")
     else
       objs+=("$dep")

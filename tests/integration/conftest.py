@@ -13,6 +13,15 @@ command typed suggests that.
 
 The suite is meant to run only through ``tests/integration/harness.sh``, which
 builds a disposable Docker-in-Docker host for it.
+
+The MQTT suite in ``mqtt/`` needs root, its own network namespace and
+Mosquitto. It is collected only with ``OPENPLC_MQTT_IT=1``, which
+``tests/integration/mqtt/run.sh`` sets once it has built that environment.
 """
 
+import os
+
 collect_ignore = ["test_bootloader.py"]
+
+if os.environ.get("OPENPLC_MQTT_IT") != "1":
+    collect_ignore.append("mqtt")
