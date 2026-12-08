@@ -124,7 +124,13 @@ for f in "$HMI_OUT/client"/*; do
 done
 mv "$SEAL_TMP" "$HMI_OUT/hmi.seal"
 rm -rf "$HMI_DEST.old"
-[ -d "$HMI_DEST" ] && mv "$HMI_DEST" "$HMI_DEST.old"
+if [ -d "$HMI_DEST" ] && ! mv "$HMI_DEST" "$HMI_DEST.old" 2> /dev/null; then
+    # Windows does not rename the folder of a loaded plugin: the file is moved
+    # aside and removed first, which it allows, and the rename is tried again.
+    mv "$HMI_DEST/libhmi_plugin.so" "$HMI_DEST/libhmi_plugin.so.old"
+    rm -f "$HMI_DEST/libhmi_plugin.so.old"
+    mv "$HMI_DEST" "$HMI_DEST.old"
+fi
 mv "$HMI_OUT" "$HMI_DEST"
 rm -rf "$HMI_DEST.old"
 echo "[INFO] HMI plugin built and sealed ($SRC_COUNT manifest sources)"

@@ -20,6 +20,7 @@ import re
 import socket
 import stat
 import struct
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -97,6 +98,8 @@ MAX_PENDING = 64
 REVERIFY_INTERVAL_S = 5.0
 RETRY_INTERVAL_S = 1.0
 HOST_SEND_TIMEOUT_S = 2.0
+# Platforms where permission bits are not kept (MSYS2 "noacl" mounts): a folder always reads 0755.
+MODELESS_PLATFORMS: frozenset[str] = frozenset({"cygwin", "msys"})
 # Values not acknowledged within this time no longer hold back the next batch.
 ACK_TIMEOUT_S = 1.0
 
@@ -140,6 +143,16 @@ NO_HMI_PAGE = (
 )
 
 hmi_bp = Blueprint("hmi_blueprint", __name__)
+
+
+def socket_dir_private(folder: os.stat_result, uid: int, platform: str) -> bool:
+    """Whether the host socket's folder is a directory of ``uid`` that only its owner enters.
+
+    The permission bits are not checked on the platforms of ``MODELESS_PLATFORMS``.
+    """
+    if not stat.S_ISDIR(folder.st_mode) or folder.st_uid != uid:
+        return False
+    return platform in MODELESS_PLATFORMS or not folder.st_mode & 0o077
 
 
 # ---- client assets ----------------------------------------------------------------------
@@ -865,11 +878,8 @@ class HmiProxy:
             return None
         if not stat.S_ISSOCK(info.st_mode):
             return None
-        if (
-            info.st_uid != os.geteuid()
-            or not stat.S_ISDIR(folder.st_mode)
-            or folder.st_uid != os.geteuid()
-            or folder.st_mode & 0o077
+        if info.st_uid != os.geteuid() or not socket_dir_private(
+            folder, os.geteuid(), sys.platform
         ):
             logger.warning("HMI host socket %s is not owner-only, not used", HMI_SOCKET_PATH)
             return None
