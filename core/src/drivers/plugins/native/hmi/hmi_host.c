@@ -1316,7 +1316,6 @@ static int prepare_socket_dir(void)
     struct stat st;
     bool ok = fstat(dfd, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid();
 #if !defined(__CYGWIN__)
-    /* Not on MSYS2: its "noacl" mounts keep no permission bits to set or check. */
     ok = ok && fchmod(dfd, S_IRWXU) == 0;
 #endif
     close(dfd);
@@ -1364,7 +1363,6 @@ static int start_thread(pthread_t *t, void *(*fn)(void *))
         return -1;
     int rc = 0;
 #if !defined(__CYGWIN__)
-    /* Cygwin has no explicit SCHED_OTHER and no SCHED_FIFO tasks to inherit from. */
     struct sched_param sp;
     memset(&sp, 0, sizeof sp);
     rc = pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);

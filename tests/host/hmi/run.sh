@@ -13,7 +13,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 HERE="$ROOT/tests/host/hmi"
-# Needs no editor checkout.
 bash "$HERE/test_compile_hmi_swap.sh"
 UNIT_DIR="${HMI_UNIT_DIR:-$ROOT/../openplc-editor/resources/sources/hmi/unit}"
 if [ ! -f "$UNIT_DIR/hmi_access.h" ]; then

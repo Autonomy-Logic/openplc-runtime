@@ -52,7 +52,6 @@ jobs:
             exit 1
           }
           "MSYS2_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          # First start: MSYS2 finishes its own setup.
           & "$root\usr\bin\bash.exe" -lc "true"
 
       - name: Install the pinned MSYS2 packages

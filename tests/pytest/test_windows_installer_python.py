@@ -22,7 +22,6 @@ def test_the_workflow_installs_a_pinned_msys2_and_checks_its_python():
     assert re.search(r'^\s*BUNDLED_PYTHON: "3\.\d+"\s*$', text, re.MULTILINE)
     assert "windows/install-msys2-packages.sh" in text
     assert "$env:BUNDLED_PYTHON" in text
-    # Neither a rolling MSYS2 nor a package upgrade may enter the build.
     assert "setup-msys2" not in text
     assert "C:\\msys64" not in text
 
