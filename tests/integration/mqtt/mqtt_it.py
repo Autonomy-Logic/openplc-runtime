@@ -352,6 +352,7 @@ class StallServer:
     def __init__(self, kind):
         self.kind = kind
         self.conns = []
+        self.threads = []
         self.accepted = threading.Event()
         self.closing = threading.Event()
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -359,7 +360,8 @@ class StallServer:
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         self.srv.bind((BROKER_HOST, PLC_PORT))
         self.srv.listen(8)
-        threading.Thread(target=self._accept, daemon=True).start()
+        self.acceptor = threading.Thread(target=self._accept, daemon=True)
+        self.acceptor.start()
 
     def _read_packet(self, conn):
         head = conn.recv(1)
@@ -388,7 +390,9 @@ class StallServer:
             except OSError:
                 return
             self.conns.append(conn)
-            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+            server = threading.Thread(target=self._serve, args=(conn,), daemon=True)
+            self.threads.append(server)
+            server.start()
 
     def _serve(self, conn):
         try:
@@ -406,11 +410,21 @@ class StallServer:
         except OSError:
             return
 
+    @staticmethod
+    def _shut(sock):
+        """Shuts a socket down before closing it, so a thread blocked in accept() or recv() on it returns."""
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        sock.close()
+
     def close(self):
+        """Releases 10.0.0.5:1883: every connection and the listener are shut down and their threads joined."""
         self.closing.set()
+        self._shut(self.srv)
+        self.acceptor.join(5)
         for conn in self.conns:
-            try:
-                conn.close()
-            except OSError:
-                pass
-        self.srv.close()
+            self._shut(conn)
+        for server in self.threads:
+            server.join(5)
