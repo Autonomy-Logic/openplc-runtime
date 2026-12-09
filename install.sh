@@ -299,6 +299,7 @@ install_deps_apt() {
         ccache \
         pkg-config \
         libffi-dev \
+        libssl-dev \
         ethtool \
         git \
         ca-certificates \
@@ -313,6 +314,7 @@ install_deps_yum() {
     yum install -y \
         gcc gcc-c++ make cmake ccache git \
         python3 python3-devel python3-pip \
+        openssl-devel \
     && yum clean all
 }
 
@@ -321,6 +323,7 @@ install_deps_dnf() {
     dnf install -y \
         gcc gcc-c++ make cmake ccache git \
         python3 python3-devel python3-pip \
+        openssl-devel \
     && dnf clean all
 }
 
@@ -335,6 +338,7 @@ install_deps_pacman() {
         ccache \
         git \
         pkgconf \
+        openssl \
         python \
         python-pip \
         python-setuptools
@@ -346,7 +350,8 @@ install_deps_zypper() {
     zypper install -y \
         gcc gcc-c++ make cmake ccache git \
         python3 python3-devel python3-pip \
-        pkg-config
+        pkg-config \
+        libopenssl-devel
 }
 
 # For apk-based distros (Alpine Linux)
@@ -360,6 +365,7 @@ install_deps_apk() {
         ccache \
         git \
         pkgconf \
+        openssl-dev \
         python3 python3-dev py3-pip
 }
 
@@ -375,6 +381,7 @@ install_deps_msys2() {
         make
         cmake
         pkg-config
+        openssl-devel
         python
         python-pip
         python-setuptools

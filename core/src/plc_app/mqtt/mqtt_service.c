@@ -11,6 +11,7 @@
 #include "mqtt_topic.h"
 #include "netsvc/netsvc_clock.h"
 #include "netsvc/netsvc_host.h"
+#include "netsvc/netsvc_text.h"
 #include "utils/log.h"
 
 /** Every connection slot, allocated before any program runs; slot number n is g_conns[n - 1]. */
@@ -54,19 +55,27 @@ static mqtt_connection *slot_conn(uint8_t slot)
     return &g_conns[slot - 1u];
 }
 
-/** Copies an optional string input; a NULL pointer or zero length is unset. */
-static openplc_mqtt_err copy_text(char *dst, uint16_t *dst_len, const char *src, size_t len)
+/** Copies an optional string input of at most `cap` bytes; a NULL pointer or zero length is unset.
+ */
+static openplc_mqtt_err copy_bounded(char *dst, size_t cap, uint16_t *dst_len, const char *src,
+                                     size_t len)
 {
     *dst_len = 0;
     if (src == NULL || len == 0)
         return OPENPLC_MQTT_ERR_OK;
-    if (len > MQTT_MAX_STRING_BYTES)
+    if (len > cap)
         return OPENPLC_MQTT_ERR_TOO_LONG;
     if (memchr(src, '\0', len) != NULL)
         return OPENPLC_MQTT_ERR_INVALID_INPUT;
     memcpy(dst, src, len);
     *dst_len = (uint16_t)len;
     return OPENPLC_MQTT_ERR_OK;
+}
+
+/** Copies an optional string input of at most MQTT_MAX_STRING_BYTES. */
+static openplc_mqtt_err copy_text(char *dst, uint16_t *dst_len, const char *src, size_t len)
+{
+    return copy_bounded(dst, MQTT_MAX_STRING_BYTES, dst_len, src, len);
 }
 
 /** Converts a millisecond input to whole seconds, rounding up, at most 65535; 0 takes the default.
@@ -82,15 +91,21 @@ static uint16_t keep_alive_seconds(uint32_t ms)
  * OK. */
 static openplc_mqtt_err snapshot_config(mqtt_config *out, const openplc_mqtt_client_config *cfg)
 {
-    out->password_len   = 0;
-    out->username_len   = 0;
-    out->client_id_len  = 0;
-    out->will_topic_len = 0;
-    out->broker[0]      = '\0';
+    out->password_len         = 0;
+    out->username_len         = 0;
+    out->client_id_len        = 0;
+    out->will_topic_len       = 0;
+    out->ca_cert_name_len     = 0;
+    out->client_cert_name_len = 0;
+    out->client_key_len       = 0;
+    out->tls                  = false;
+    out->broker[0]            = '\0';
     if (cfg == NULL)
         return OPENPLC_MQTT_ERR_INVALID_INPUT;
-    if (cfg->tls || cfg->client_cert_name_len > 0 || cfg->client_key_len > 0)
-        return OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+    bool client_credentials = (cfg->client_cert_name != NULL && cfg->client_cert_name_len > 0) ||
+                              (cfg->client_key != NULL && cfg->client_key_len > 0);
+    if (!cfg->tls && client_credentials)
+        return OPENPLC_MQTT_ERR_CLIENT_CERT_REQUIRES_TLS;
     if (cfg->broker == NULL || cfg->broker_len == 0)
         return OPENPLC_MQTT_ERR_INVALID_INPUT;
 
@@ -99,7 +114,10 @@ static openplc_mqtt_err snapshot_config(mqtt_config *out, const openplc_mqtt_cli
     if (err != OPENPLC_MQTT_ERR_OK)
         return err;
     out->broker[broker_len] = '\0';
-    out->port               = cfg->port != 0 ? cfg->port : (uint16_t)MQTT_DEFAULT_PORT;
+    out->tls                = cfg->tls;
+    out->port               = cfg->port != 0 ? cfg->port
+                              : cfg->tls     ? (uint16_t)MQTT_DEFAULT_TLS_PORT
+                                             : (uint16_t)MQTT_DEFAULT_PORT;
 
     err = copy_text(out->client_id, &out->client_id_len, cfg->client_id, cfg->client_id_len);
     if (err == OPENPLC_MQTT_ERR_OK)
@@ -111,6 +129,15 @@ static openplc_mqtt_err snapshot_config(mqtt_config *out, const openplc_mqtt_cli
     if (err == OPENPLC_MQTT_ERR_OK)
         err =
             copy_text(out->will_topic, &out->will_topic_len, cfg->will_topic, cfg->will_topic_len);
+    if (err == OPENPLC_MQTT_ERR_OK && cfg->tls)
+        err = copy_text(out->ca_cert_name, &out->ca_cert_name_len, cfg->ca_cert_name,
+                        cfg->ca_cert_name_len);
+    if (err == OPENPLC_MQTT_ERR_OK && cfg->tls)
+        err = copy_text(out->client_cert_name, &out->client_cert_name_len, cfg->client_cert_name,
+                        cfg->client_cert_name_len);
+    if (err == OPENPLC_MQTT_ERR_OK && cfg->tls)
+        err = copy_bounded(out->client_key, sizeof out->client_key, &out->client_key_len,
+                           cfg->client_key, cfg->client_key_len);
     if (err == OPENPLC_MQTT_ERR_OK && out->will_topic_len > 0)
     {
         if (!mqtt_topic_name_valid(out->will_topic, out->will_topic_len) || cfg->will_qos > 1u ||
@@ -120,7 +147,11 @@ static openplc_mqtt_err snapshot_config(mqtt_config *out, const openplc_mqtt_cli
             err = OPENPLC_MQTT_ERR_TOO_LONG;
     }
     if (err != OPENPLC_MQTT_ERR_OK)
+    {
+        netsvc_secure_zero(out->client_key, sizeof out->client_key);
+        out->client_key_len = 0;
         return err;
+    }
 
     out->will_payload_len = out->will_topic_len > 0 ? cfg->will_payload_len : 0;
     if (out->will_payload_len > 0)

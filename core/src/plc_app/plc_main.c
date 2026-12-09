@@ -224,6 +224,7 @@ int main(int argc, char *argv[])
         }
     }
 
+    symbols_set_mqtt_certs_handoff(mqtt_service_set_project_certs);
     if (mqtt_service_start() == 0)
         symbols_set_mqtt_ops(mqtt_service_ops());
     else

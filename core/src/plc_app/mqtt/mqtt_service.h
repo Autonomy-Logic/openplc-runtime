@@ -39,6 +39,18 @@ extern "C"
     void mqtt_service_follow_tasks(const int *task_fifo, size_t count);
 
     /**
+     * Hands the loaded program's certificate table to the service: the first
+     * `count` entries of `table`, published together. NULL or a count of 0 hands
+     * over an empty table. The table must stay valid until the next call; the
+     * service reads it only on its own thread while it sets up a TLS connection,
+     * copying what it needs, and keeps no pointer into it.
+     *
+     * @param table The program's openplc_project_certs, or NULL.
+     * @param count The program's openplc_project_certs_count.
+     */
+    void mqtt_service_set_project_certs(const openplc_project_cert *table, size_t count);
+
+    /**
      * Stop path: closes every connection without waiting for the network, sending
      * DISCONNECT only when it fits the socket at once, and frees every slot. Jobs in
      * flight end with OPENPLC_MQTT_ERR_CONNECTION_LOST.

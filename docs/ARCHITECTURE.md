@@ -233,6 +233,14 @@ reach the broker through a network service in plc_main. A block call never waits
   with `OPENPLC_MQTT_API_VERSION`; a refusal is logged and the blocks answer 17. Each stop closes every
   connection, then unbinds (step 2 of [The Stop Sequence](#the-stop-sequence)). At exit `plc_main`
   calls `mqtt_service_stop`, which closes all and joins the thread.
+- The project certificate table lives in the program `.so`: the weak empty `openplc_project_certs` and
+  `openplc_project_certs_count` of the bridge, overridden by a strong definition among the program's
+  generated sources. `plc_main` never links them. At start-up it hands `mqtt_service_set_project_certs`
+  to `symbols_set_mqtt_certs_handoff`; on each load `symbols_init` resolves both symbols as optional
+  and, before the bind, hands the table and its count to the service, or an empty table when either is
+  missing. `symbols_mqtt_unbind` hands over an empty table, so no pointer into an unloaded program
+  survives. Only `core/src/plc_app/mqtt/mqtt_certs.c` reads the table: under one lock with its count,
+  on the service thread while it sets up a TLS connection, comparing names byte for byte.
 
 ### The Network Service (`core/src/plc_app/netsvc/`)
 
@@ -246,6 +254,16 @@ Protocol-neutral parts the MQTT client runs on:
   at once). `netsvc_tcp.c` is the plain TCP transport over non-blocking POSIX sockets, without SIGPIPE.
   A receive reports the peer ending its side in order as `NETSVC_IO_CLOSED` and a reset as
   `NETSVC_IO_ERROR`, so a protocol can tell a close inside a packet from a drop.
+- `netsvc_tls.c`: the TLS transport, OpenSSL over the same non-blocking socket through a socket BIO
+  that never raises SIGPIPE. The handshake runs step by step on the service thread, waiting for the
+  socket events OpenSSL asks for. Every session verifies the peer (`SSL_VERIFY_PEER`: chain, validity,
+  and the host name, or the IP address when the broker is given as one, with no partial wildcards),
+  accepts TLS 1.2 or later only and sends SNI for a host name; nothing turns a check off. A receive is
+  `NETSVC_IO_CLOSED` only for the peer's close_notify; an end of stream without it (a possible
+  truncation), a reset or any other TLS or socket error is `NETSVC_IO_ERROR`, and
+  `SSL_OP_IGNORE_UNEXPECTED_EOF` is never set. A failed handshake ends the connect step with
+  `NETSVC_CONNECT_CERT_INVALID` when verification failed and `NETSVC_CONNECT_HANDSHAKE_FAILED`
+  otherwise.
 - `netsvc_resolver`: a host name lookup (`getaddrinfo`) runs on its own detached thread, so a resolver
   that never answers holds neither the scan, nor the other connections, nor a stop. A numeric address
   is parsed in place, without a thread.
@@ -267,14 +285,15 @@ Protocol-neutral parts the MQTT client runs on:
   non-blocking sockets themselves, so no coreMQTT call waits on the network. The coreMQTT
   configuration (`core/src/plc_app/mqtt/core_mqtt_config.h`) keeps its logging off.
 - MQTT 3.1.1, clean session always, keep-alive 30 s and connect timeout 10 s by default (the timeout
-  covers name resolution, TCP and CONNACK), Last Will when `WILL_TOPIC` is not empty. `PORT` 0 is 1883.
-  An empty `CLIENT_ID` becomes `openplc` and 16 characters of `[0-9A-Za-z]`, random per process and
-  stable for the life of the slot. TLS and client certificates answer `NOT_SUPPORTED_ON_TARGET` and
-  nothing is sent.
-- Errors: name lookup failed 1; TCP refused, a close or reset before CONNACK, or no CONNACK within the
-  timeout 2; CONNACK 1 to 3 is 20 and 4 or 5 is 3; a drop after CONNACK (a reset, or the broker
-  closing at a packet boundary) or a keep-alive without PINGRESP within 10 s is 19; a protocol
-  violation is 16 and closes the connection (see Receiving below).
+  covers name resolution, TCP, the TLS handshake and CONNACK), Last Will when `WILL_TOPIC` is not
+  empty. `PORT` 0 is 8883 with TLS and 1883 without. TLS is on unless the program sets `TLS` FALSE
+  (see [TLS](#tls)). An empty `CLIENT_ID` becomes `openplc` and 16 characters of `[0-9A-Za-z]`, random
+  per process and stable for the life of the slot.
+- Errors: name lookup failed 1; TCP refused, a close or reset before CONNACK (after the TLS handshake,
+  when there is one), or no CONNACK within the timeout 2; CONNACK 1 to 3 is 20 and 4 or 5 is 3; a drop
+  after CONNACK (a reset, the broker closing at a packet boundary, or a TLS end of stream without
+  close_notify) or a keep-alive without PINGRESP within 10 s is 19; a protocol violation is 16 and
+  closes the connection (see Receiving below). The TLS codes 4 to 8 are in [TLS](#tls).
 - Reconnection: while enabled, a failed or lost connection is tried again 1, 2, 4, 8 and 16 s after
   each failure in a row, then every 30 s, each delay counted from the previous failure; a connection
   that reaches CONNACK starts the schedule over. MQTT_CLIENT keeps reporting the last failure's code
@@ -319,9 +338,45 @@ Protocol-neutral parts the MQTT client runs on:
   the service on one connection, and the program's queue overflows instead.
 - Disable sends DISCONNECT when it fits the socket at once, closes, ends the jobs in flight and stops
   the retries; the stop path does the same for every slot. Passwords and usernames are wiped from the
-  slot and the outgoing buffer when the connection closes.
+  slot and the outgoing buffer when the connection closes, and the TLS context is freed.
 - Logs go through `utils/log.h` only: state changes and error categories, never a password, a topic or
   a payload. A failure is logged when its category changes, not at every retry.
+
+### TLS
+
+TLS uses the system OpenSSL, linked into `plc_main` (`OpenSSL::SSL` and `OpenSSL::Crypto` in
+`core/src/CMakeLists.txt`, at least 3.0); program `.so` files do not link it. `install.sh` installs its
+development package on every Linux package manager and on MSYS2 (`openssl-devel`); the runtime image
+builds `plc_main` in its builder stage through `install.sh --native deps compile`, and the final
+image adds nothing, because the base image already ships OpenSSL ([DOCKER.md](DOCKER.md), "Base
+image").
+
+- On the first attempt after an enable, the service thread builds the connection's TLS context
+  (`mqtt/mqtt_tls.c`) and keeps it until the client is disabled or the PLC stops. Trust is OpenSSL's
+  default verify locations (`SSL_CTX_set_default_verify_paths`; the runtime names no path of its own,
+  and `SSL_CERT_FILE` and `SSL_CERT_DIR` choose those anchors, never a check) plus every certificate
+  of the project certificate entry `CA_CERT` names. When the default locations hold nothing, only that
+  CA is trusted and any other broker certificate ends with 4: a missing bundle fails closed.
+- `CLIENT_CERT` names a project certificate entry whose first certificate the client presents, the
+  rest as its chain; `CLIENT_KEY` holds its PEM private key, which OpenSSL reads from memory, never
+  from a file. The key is copied into the slot on the enable edge and wiped as soon as the context is
+  built, whatever the result; an encrypted key never loads and never prompts.
+- Refusals before any connection, with nothing sent and no retry until the next enable:
+  `CLIENT_CERT` or `CLIENT_KEY` with `TLS` FALSE is 7 (`CLIENT_CERT_REQUIRES_TLS`); a `CA_CERT` or
+  `CLIENT_CERT` name not in the table is 5 (`CERT_NAME_UNKNOWN`); an entry holding no readable
+  certificate is 4; a key that is missing, unreadable or does not match the certificate, or a key
+  without `CLIENT_CERT`, is 6 (`CLIENT_KEY_MISMATCH`).
+- Handshake: verification failed (chain, expired or not yet valid, wrong host name or address) is 4
+  (`CERT_INVALID`); any other handshake failure (a version below TLS 1.2, no shared cipher, an alert,
+  the broker closing or resetting during the handshake) is 8 (`TLS_HANDSHAKE_FAILED`), also when
+  OpenSSL cannot set TLS up. Both are retried on the reconnection schedule. A handshake still running
+  at the connect timeout is 2, as any timeout before CONNACK. CONNECT is sent only after the handshake
+  verified the broker.
+- Windows (MSYS2): the trust is the same call, so it reads the default locations of the MSYS2
+  OpenSSL (`openssl version -d`). Whether the installer's MSYS2 tree holds a CA bundle there is
+  checked on the Windows build; without one, public-CA brokers fail closed with 4 or 8 and only a
+  `CA_CERT` from the project works.
+- Logs carry the error category only, never a key, a password or certificate text.
 
 ### The Try-Lock Rule
 
@@ -519,8 +574,8 @@ openplc-runtime/
 │   │   ├── debug_handler.c/h # Debug protocol
 │   │   ├── mqtt_bridge.c  # MQTT bridge, compiled into each program .so
 │   │   ├── include/       # openplc_mqtt.h contract, openplc_mqtt_bind.h
-│   │   ├── netsvc/        # Network service: thread host, slots, resolver, TCP transport, clock
-│   │   ├── mqtt/          # MQTT service and sessions; coreMQTT/ vendored
+│   │   ├── netsvc/        # Network service: thread host, slots, resolver, TCP and TLS transports, clock
+│   │   ├── mqtt/          # MQTT service, sessions, TLS setup, certificate table; coreMQTT/ vendored
 │   │   └── utils/         # Utilities (log, watchdog, timing)
 │   ├── src/drivers/       # Plugin driver system
 │   └── generated/         # Generated PLC code (runtime)

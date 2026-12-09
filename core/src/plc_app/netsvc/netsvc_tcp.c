@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <unistd.h>
 
 #ifndef MSG_NOSIGNAL
@@ -80,8 +81,13 @@ const netsvc_transport netsvc_tcp_transport = {
 
 void netsvc_conn_init(netsvc_conn *conn, const netsvc_transport *transport)
 {
-    conn->fd        = -1;
-    conn->transport = transport;
+    conn->fd          = -1;
+    conn->transport   = transport;
+    conn->wait_events = 0;
+    conn->tls_ctx     = NULL;
+    conn->tls_host    = NULL;
+    conn->tls         = NULL;
+    conn->tls_failed  = false;
 }
 
 netsvc_connect_state netsvc_conn_open(netsvc_conn *conn, const struct sockaddr *addr,
@@ -99,11 +105,14 @@ netsvc_connect_state netsvc_conn_open(netsvc_conn *conn, const struct sockaddr *
     }
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-    conn->fd = fd;
+    conn->fd               = fd;
+    conn->wait_events      = POLLOUT;
+    netsvc_connect_state r = NETSVC_CONNECT_FAILED;
     if (connect(fd, addr, addr_len) == 0)
-        return NETSVC_CONNECT_DONE;
-    if (errno == EINPROGRESS || errno == EINTR)
-        return NETSVC_CONNECT_IN_PROGRESS;
-    conn->transport->close(conn);
-    return NETSVC_CONNECT_FAILED;
+        r = conn->transport->connect_step(conn);
+    else if (errno == EINPROGRESS || errno == EINTR)
+        r = NETSVC_CONNECT_IN_PROGRESS;
+    if (r == NETSVC_CONNECT_FAILED)
+        conn->transport->close(conn);
+    return r;
 }

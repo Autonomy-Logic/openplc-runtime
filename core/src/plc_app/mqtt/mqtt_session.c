@@ -13,6 +13,7 @@
 #include "mqtt_topic.h"
 #include "netsvc/netsvc_clock.h"
 #include "netsvc/netsvc_text.h"
+#include "netsvc/netsvc_tls.h"
 #include "utils/log.h"
 
 /** Seed of the generated client IDs: random per process, so IDs differ across devices and restarts.
@@ -86,8 +87,16 @@ static const char *describe(openplc_mqtt_err code)
         return "connection lost";
     case OPENPLC_MQTT_ERR_PROTOCOL_VIOLATION:
         return "protocol violation by the broker";
-    case OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET:
-        return "TLS and client certificates are not supported on this target";
+    case OPENPLC_MQTT_ERR_CERT_INVALID:
+        return "certificate invalid";
+    case OPENPLC_MQTT_ERR_CERT_NAME_UNKNOWN:
+        return "certificate name not in the project certificate list";
+    case OPENPLC_MQTT_ERR_CLIENT_KEY_MISMATCH:
+        return "client key does not match the client certificate";
+    case OPENPLC_MQTT_ERR_CLIENT_CERT_REQUIRES_TLS:
+        return "a client certificate requires TLS";
+    case OPENPLC_MQTT_ERR_TLS_HANDSHAKE_FAILED:
+        return "TLS handshake failed";
     case OPENPLC_MQTT_ERR_TOO_LONG:
         return "an input is too long";
     case OPENPLC_MQTT_ERR_INVALID_INPUT:
@@ -319,7 +328,39 @@ static void send_connect(mqtt_connection *c, uint64_t now)
         fail_connection(c, OPENPLC_MQTT_ERR_BROKER_UNREACHABLE, now);
 }
 
-/** Tries the resolved addresses from `addr_index` until a TCP connect starts. */
+static void connect_next_address(mqtt_connection *c, uint64_t now);
+
+/**
+ * Acts on a connect step of the transport: CONNECT once it is up, a wait while
+ * it is in progress, the next address when TCP failed, and CERT_INVALID or
+ * TLS_HANDSHAKE_FAILED when the TLS handshake failed.
+ */
+static void after_connect_step(mqtt_connection *c, netsvc_connect_state r, uint64_t now)
+{
+    switch (r)
+    {
+    case NETSVC_CONNECT_DONE:
+        send_connect(c, now);
+        break;
+    case NETSVC_CONNECT_IN_PROGRESS:
+        c->phase = MQTT_PHASE_TCP_CONNECTING;
+        break;
+    case NETSVC_CONNECT_CERT_INVALID:
+        fail_connection(c, OPENPLC_MQTT_ERR_CERT_INVALID, now);
+        break;
+    case NETSVC_CONNECT_HANDSHAKE_FAILED:
+        fail_connection(c, OPENPLC_MQTT_ERR_TLS_HANDSHAKE_FAILED, now);
+        break;
+    case NETSVC_CONNECT_FAILED:
+        if (netsvc_conn_is_open(&c->conn))
+            c->conn.transport->close(&c->conn);
+        c->addr_index++;
+        connect_next_address(c, now);
+        break;
+    }
+}
+
+/** Tries the resolved addresses from `addr_index` until a connect starts. */
 static void connect_next_address(mqtt_connection *c, uint64_t now)
 {
     while (c->addr_index < c->addrs.count)
@@ -327,14 +368,9 @@ static void connect_next_address(mqtt_connection *c, uint64_t now)
         size_t i               = c->addr_index;
         netsvc_connect_state r = netsvc_conn_open(
             &c->conn, (const struct sockaddr *)&c->addrs.addrs[i], c->addrs.lens[i]);
-        if (r == NETSVC_CONNECT_IN_PROGRESS)
+        if (r != NETSVC_CONNECT_FAILED)
         {
-            c->phase = MQTT_PHASE_TCP_CONNECTING;
-            return;
-        }
-        if (r == NETSVC_CONNECT_DONE)
-        {
-            send_connect(c, now);
+            after_connect_step(c, r, now);
             return;
         }
         c->addr_index++;
@@ -360,9 +396,29 @@ static void start_lookup(mqtt_connection *c, uint64_t now)
     c->phase = MQTT_PHASE_RESOLVING;
 }
 
-/** Starts one connection attempt: resolve the broker, then connect. */
+/** Refuses the configuration with `code` before any connection: no attempt follows until the next
+ * enable. */
+static void refuse_config(mqtt_connection *c, openplc_mqtt_err code)
+{
+    c->config_error = code;
+    c->phase        = MQTT_PHASE_CONFIG_ERROR;
+    atomic_store_explicit(&c->error_code, code, memory_order_relaxed);
+    atomic_store_explicit(&c->connecting, false, memory_order_release);
+    log_warn("[mqtt] connection %u: not connecting, %s", (unsigned)c->number, describe(code));
+}
+
+/** Starts one connection attempt: TLS set up on the first one, resolve the broker, then connect. */
 static void begin_attempt(mqtt_connection *c, uint64_t now)
 {
+    if (c->cfg.tls && !netsvc_tls_configured(&c->conn))
+    {
+        openplc_mqtt_err err = mqtt_tls_prepare(c);
+        if (err != OPENPLC_MQTT_ERR_OK)
+        {
+            refuse_config(c, err);
+            return;
+        }
+    }
     atomic_store_explicit(&c->connecting, true, memory_order_release);
     c->attempt_deadline_ms = now + c->cfg.connect_timeout_ms;
     c->addr_index          = 0;
@@ -407,23 +463,16 @@ static void step_resolving(mqtt_connection *c, uint64_t now)
         fail_connection(c, OPENPLC_MQTT_ERR_NAME_RESOLUTION, now);
 }
 
-/** Waits for the TCP connect within the attempt's deadline, moving to the next address on a
- * refusal. */
+/** Waits for the TCP connect and the TLS handshake within the attempt's deadline, moving to the
+ * next address on a TCP refusal. */
 static void step_tcp_connecting(mqtt_connection *c, short revents, uint64_t now)
 {
     if (revents != 0)
     {
         netsvc_connect_state r = c->conn.transport->connect_step(&c->conn);
-        if (r == NETSVC_CONNECT_DONE)
+        if (r != NETSVC_CONNECT_IN_PROGRESS)
         {
-            send_connect(c, now);
-            return;
-        }
-        if (r == NETSVC_CONNECT_FAILED)
-        {
-            c->conn.transport->close(&c->conn);
-            c->addr_index++;
-            connect_next_address(c, now);
+            after_connect_step(c, r, now);
             return;
         }
     }
@@ -1027,7 +1076,7 @@ int mqtt_session_poll_fd(const mqtt_connection *c, short *events)
     switch (c->phase)
     {
     case MQTT_PHASE_TCP_CONNECTING:
-        *events = POLLOUT;
+        *events = c->conn.wait_events;
         break;
     case MQTT_PHASE_MQTT_CONNECTING:
     case MQTT_PHASE_CONNECTED:
@@ -1099,15 +1148,18 @@ void mqtt_session_close(mqtt_connection *c, const char *why)
         drain_incoming(c);
     }
     drop_socket(c);
+    netsvc_tls_release(&c->conn);
     netsvc_resolve_reset(&c->resolve);
     fail_pending_jobs(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
     mqtt_subs_close(c);
     netsvc_secure_zero(c->cfg.password, sizeof c->cfg.password);
     netsvc_secure_zero(c->cfg.username, sizeof c->cfg.username);
-    c->cfg.password_len = 0;
-    c->cfg.username_len = 0;
-    c->generated_id[0]  = '\0';
-    c->phase            = MQTT_PHASE_WAIT_RETRY;
+    netsvc_secure_zero(c->cfg.client_key, sizeof c->cfg.client_key);
+    c->cfg.password_len   = 0;
+    c->cfg.username_len   = 0;
+    c->cfg.client_key_len = 0;
+    c->generated_id[0]    = '\0';
+    c->phase              = MQTT_PHASE_WAIT_RETRY;
     atomic_store_explicit(&c->error_code, OPENPLC_MQTT_ERR_OK, memory_order_relaxed);
     atomic_store_explicit(&c->connected, false, memory_order_release);
     atomic_store_explicit(&c->connecting, false, memory_order_release);

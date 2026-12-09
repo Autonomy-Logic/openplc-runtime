@@ -280,10 +280,24 @@ extern "C"
     void symbols_set_mqtt_ops(const openplc_mqtt_ops *ops);
 
     /**
-     * @brief Unbind the loaded program's MQTT bridge and drop the pointer to it.
+     * @brief Set where symbols_init hands each program's certificate table.
+     *
+     * Called once at start-up, before any program loads, with
+     * mqtt_service_set_project_certs. symbols_init hands it the program's
+     * openplc_project_certs and openplc_project_certs_count, or an empty table
+     * when the program lacks either; symbols_mqtt_unbind hands it an empty table.
+     *
+     * @param[in]  handoff  The receiver of the table, or NULL for none
+     */
+    void symbols_set_mqtt_certs_handoff(void (*handoff)(const openplc_project_cert *table,
+                                                        size_t count));
+
+    /**
+     * @brief Unbind the loaded program's MQTT bridge and drop the pointers into it.
      *
      * Stop path: after the PLC thread joined and mqtt_service_close_all(),
-     * before the program is unloaded. Does nothing when no bridge is bound.
+     * before the program is unloaded. Hands over an empty certificate table and
+     * unbinds the bridge when one is bound.
      */
     void symbols_mqtt_unbind(void);
 

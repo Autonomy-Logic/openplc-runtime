@@ -98,7 +98,10 @@ The compilation process runs in a background thread:
 every program `.so`. The generated MQTT blocks call the `openplc_mqtt_*` functions of
 `core/src/plc_app/include/openplc_mqtt.h`; the bridge forwards them to the operations plc_main binds
 through the exported `openplc_mqtt_bind`, and answers `NOT_SUPPORTED_ON_TARGET` while nothing is bound.
-See "MQTT Client" in [ARCHITECTURE.md](ARCHITECTURE.md).
+The bridge also gives the weak empty project certificate table (`openplc_project_certs` and
+`openplc_project_certs_count`); a strong definition among the program's generated sources replaces it
+when the `.so` is linked. The `.so` never links OpenSSL: TLS runs in `plc_main`, which links the
+system OpenSSL. See "MQTT Client" in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 #### Step 5b: Cleanup Script
 
@@ -152,8 +155,10 @@ If compilation succeeds, the runtime automatically loads the new program:
    - `ext_config_init__()` - Initialization
    - `ext_config_run__()` - Scan cycle execution
    - `ext_get_var_*()` - Variable metadata functions
-5. **Bind MQTT**: When the library exports `openplc_mqtt_bind`, `symbols_init` binds the MQTT
-   service's operations with `OPENPLC_MQTT_API_VERSION`; a stop closes the connections and unbinds
+5. **Bind MQTT**: `symbols_init` hands the library's `openplc_project_certs` and
+   `openplc_project_certs_count` to the MQTT service (an empty table when either is missing); then,
+   when the library exports `openplc_mqtt_bind`, it binds the MQTT service's operations with
+   `OPENPLC_MQTT_API_VERSION`. A stop closes the connections, hands over an empty table and unbinds
    before `dlclose()`
 6. **Initialize**: Calls `ext_config_init__()`
 7. **Start PLC**: Runtime transitions to RUNNING state

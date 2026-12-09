@@ -20,6 +20,9 @@
 /** Longest broker, client ID, username, password and topic, in bytes (Runtime v4 MQTT profile). */
 #define MQTT_MAX_STRING_BYTES 254
 
+/** Longest client private key in PEM, in bytes: the length of MQTT_CLIENT's CLIENT_KEY. */
+#define MQTT_MAX_KEY_BYTES 2048
+
 /** Longest payload and will payload, in bytes (Runtime v4 MQTT profile). */
 #define MQTT_MAX_PAYLOAD_BYTES 1024
 
@@ -202,6 +205,13 @@ typedef struct mqtt_config
     uint16_t username_len;
     char password[MQTT_MAX_STRING_BYTES];
     uint16_t password_len;
+    bool tls;
+    char ca_cert_name[MQTT_MAX_STRING_BYTES];
+    uint16_t ca_cert_name_len;
+    char client_cert_name[MQTT_MAX_STRING_BYTES];
+    uint16_t client_cert_name_len;
+    char client_key[MQTT_MAX_KEY_BYTES];
+    uint16_t client_key_len;
     uint16_t keep_alive_s;
     uint32_t connect_timeout_ms;
     char will_topic[MQTT_MAX_STRING_BYTES];
@@ -279,6 +289,29 @@ void mqtt_session_step(mqtt_connection *c, short revents, uint64_t now_ms);
  * waiting, ends jobs in flight with CONNECTION_LOST and wipes the credentials.
  */
 void mqtt_session_close(mqtt_connection *c, const char *why);
+
+/** Reads one entry of the project certificate table: its PEM text, `pem_len` bytes. */
+typedef openplc_mqtt_err (*mqtt_cert_reader)(const char *pem, size_t pem_len, void *arg);
+
+/**
+ * Finds the entry of the project certificate table whose name equals `name`
+ * byte for byte and hands its PEM to `read` while the table cannot change.
+ *
+ * @return CERT_NAME_UNKNOWN when no entry has that name, otherwise what `read` returns.
+ */
+openplc_mqtt_err mqtt_certs_read(const char *name, size_t name_len, mqtt_cert_reader read,
+                                 void *arg);
+
+/**
+ * Service thread, slot lock held: builds the TLS context of `c` from its
+ * configuration (trust in the system CA bundle and the CA_CERT entry, the
+ * CLIENT_CERT entry with CLIENT_KEY), hands it to the connection and wipes the
+ * key copy, whatever the result.
+ *
+ * @return OK, CERT_NAME_UNKNOWN, CERT_INVALID, CLIENT_KEY_MISMATCH, or
+ *         TLS_HANDSHAKE_FAILED when OpenSSL could not set TLS up.
+ */
+openplc_mqtt_err mqtt_tls_prepare(mqtt_connection *c);
 
 /** Seeds the generated client IDs; called once at service start. */
 void mqtt_session_seed_ids(void);
