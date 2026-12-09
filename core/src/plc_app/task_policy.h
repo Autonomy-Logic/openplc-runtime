@@ -52,7 +52,10 @@ extern "C"
 
 /* Written before the watchdog exit and consumed at the next boot, which then
  * starts in safe mode reporting ERROR even when the exit code was not seen. */
-#define PLC_WATCHDOG_FAULT_MARKER "/run/runtime/watchdog_fault"
+#ifndef OPENPLC_RUN_DIR
+#define OPENPLC_RUN_DIR "/run/runtime"
+#endif
+#define PLC_WATCHDOG_FAULT_MARKER OPENPLC_RUN_DIR "/watchdog_fault"
 
 /* Fault context written into the marker when the safe-mode boot's outputs-off
  * itself hangs; the next boot then skips it instead of looping. */

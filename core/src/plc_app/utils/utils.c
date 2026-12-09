@@ -19,7 +19,9 @@
 #if !defined(__CYGWIN__) && !defined(__MSYS__)
 #include <sched.h>
 #include <sys/mman.h>
+#ifdef __linux__
 #include <sys/prctl.h>
+#endif
 #define HAS_REALTIME_FEATURES 1
 #else
 #define HAS_REALTIME_FEATURES 0
@@ -98,6 +100,8 @@ void set_realtime_priority(void)
 
     // Default timer slack (50us) directly becomes wake-up jitter on
     // clock_nanosleep(TIMER_ABSTIME). PR_SET_TIMERSLACK is per-thread.
+    // prctl() is Linux-only; other POSIX systems (e.g. QNX) have no timer slack.
+#ifdef __linux__
     if (prctl(PR_SET_TIMERSLACK, 1UL, 0, 0, 0) != 0)
     {
         log_warn("PR_SET_TIMERSLACK failed: %s", strerror(errno));
@@ -106,6 +110,7 @@ void set_realtime_priority(void)
     {
         log_info("Timer slack reduced to 1ns for PLC thread");
     }
+#endif
 #else
     // Real-time scheduling not available on MSYS2/Cygwin
     log_info("Real-time scheduling not available on this platform");
