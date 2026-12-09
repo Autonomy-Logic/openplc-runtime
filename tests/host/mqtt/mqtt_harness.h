@@ -233,13 +233,23 @@ inline int pop(uint8_t slot, uint8_t sub, Message *out)
     return r;
 }
 
-/** Pops until the queue is empty and returns what it handed over, oldest first. */
-inline std::vector<Message> drain(uint8_t slot, uint8_t sub)
+/** Real time a check that expects no further message keeps popping, since receive_pop also answers 0 while the service holds the slot. */
+inline const int QUIET_MS = 200;
+
+/** Pops `sub` while scanning `c` for `ms` of real time; returns every message handed over, oldest first. */
+inline std::vector<Message> collect_for(BlockClient &c, uint8_t sub, int ms)
 {
     std::vector<Message> got;
-    Message m;
-    while (pop(slot, sub, &m) == 1)
-        got.push_back(m);
+    scan_until(
+        {&c},
+        [&]
+        {
+            Message m;
+            while (pop(c.slot, sub, &m) == 1)
+                got.push_back(m);
+            return false;
+        },
+        ms);
     return got;
 }
 

@@ -66,7 +66,7 @@ static void wildcard_subscription_reads_payload_and_actual_topic()
     CHECK(got.size() == 1, "one message is handed over");
     CHECK(!got.empty() && got[0].topic == "plant/line2/cmd", "TOPIC is the actual topic, not the filter");
     CHECK(!got.empty() && got[0].payload == "start", "PAYLOAD is \"start\"");
-    CHECK(pop(c.slot, sub, nullptr) != 1, "the message is handed over for one call only");
+    CHECK(collect_for(c, sub, QUIET_MS).empty(), "the message is handed over for one call only");
     release(c);
 }
 
@@ -88,15 +88,16 @@ static void only_matching_subscriptions_receive()
     broker.publish_to(0, "factory/line1/cmd", "d", 0);
     broker.publish_to(0, "plant/line3/cmd", "e", 0);
     auto on_plus = receive(c, plus, 2);
-    auto on_hash = drain(c.slot, hash);
+    auto on_hash = receive(c, hash, 1);
+    auto more_plus = collect_for(c, plus, QUIET_MS);
+    auto more_hash = collect_for(c, hash, QUIET_MS);
 
     CHECK(on_plus.size() == 2 && on_plus[0].topic == "plant/line2/cmd" && on_plus[0].payload == "a" &&
               on_plus[1].topic == "plant/line3/cmd" && on_plus[1].payload == "e",
           "plant/+/cmd receives plant/line2/cmd and plant/line3/cmd only");
     CHECK(on_hash.size() == 1 && on_hash[0].topic == "plant/line1/x/y" && on_hash[0].payload == "b",
           "plant/line1/# receives plant/line1/x/y only");
-    CHECK(pop(c.slot, plus, nullptr) != 1 && pop(c.slot, hash, nullptr) != 1,
-          "plant/a/b/cmd and factory/line1/cmd reached no queue");
+    CHECK(more_plus.empty() && more_hash.empty(), "plant/a/b/cmd and factory/line1/cmd reached no queue");
     release(c);
 }
 
@@ -204,7 +205,8 @@ static void over_long_message_is_refused_never_cut()
 
     CHECK(refused && rc == OPENPLC_MQTT_ERR_TOO_LONG, "MQTT_SUBSCRIBE reports TOO_LONG (11)");
     CHECK(st.last_error_code == OPENPLC_MQTT_ERR_TOO_LONG, "the subscription's last error code is TOO_LONG");
-    CHECK(pop(c.slot, sub, nullptr) != 1, "the program reads no message: nothing was stored, not even a cut part");
+    CHECK(collect_for(c, sub, QUIET_MS).empty(),
+          "the program reads no message: nothing was stored, not even a cut part");
 
     broker.publish_to(0, "plant/line1/cmd", std::string(MAX_PAYLOAD, 'y'), 1, 2);
     auto got = receive(c, sub, 1);
@@ -256,11 +258,16 @@ static void over_long_topic_is_refused_never_dropped_silently(LongTopic size)
     else
         CHECK(other_rc == OPENPLC_MQTT_ERR_TOO_LONG, "other/#, a wildcard filter, reports TOO_LONG (11)");
     CHECK(exact_rc != OPENPLC_MQTT_ERR_TOO_LONG, "the exact filter factory/line1/cmd never reports it");
-    CHECK(drain(c.slot, matching).empty() && drain(c.slot, other_wildcard).empty(), "the message was never stored");
-    bool acked = false;
-    for (const auto &p : broker.packets(0))
-        acked = acked || (p.type == fake_mqtt::PUBACK && p.body.size() == 2 && p.body[0] == 0 && p.body[1] == 5);
-    CHECK(acked, "the QoS 1 message got its PUBACK");
+    CHECK(collect_for(c, matching, QUIET_MS).empty() && collect_for(c, other_wildcard, QUIET_MS).empty(),
+          "the message was never stored");
+    auto acked = [&]
+    {
+        for (const auto &p : broker.packets(0))
+            if (p.type == fake_mqtt::PUBACK && p.body.size() == 2 && p.body[0] == 0 && p.body[1] == 5)
+                return true;
+        return false;
+    };
+    CHECK(scan_until({&c}, acked, SERVICE_DEADLINE_MS), "the QoS 1 message got its PUBACK");
     CHECK(c.status.connected && !broker.closed(0) && broker.connection_count() == 1, "the connection stayed open");
     release(c);
 }
@@ -292,7 +299,9 @@ static void full_queue_refuses_and_counts(uint8_t qos)
     CHECK(st.lost_count == 4, "LOST_COUNT is 4");
     CHECK(rc == OPENPLC_MQTT_ERR_QUEUE_OVERFLOW && st.last_error_code == OPENPLC_MQTT_ERR_QUEUE_OVERFLOW,
           "MQTT_SUBSCRIBE reports QUEUE_OVERFLOW (12)");
-    auto got = drain(c.slot, sub);
+    auto got = receive(c, sub, static_cast<size_t>(QUEUE_DEPTH));
+    for (const Message &m : collect_for(c, sub, QUIET_MS))
+        got.push_back(m);
     bool in_order = got.size() == static_cast<size_t>(QUEUE_DEPTH);
     for (size_t i = 0; in_order && i < got.size(); ++i)
         in_order = got[i].payload == "m" + std::to_string(i + 1);
@@ -410,7 +419,7 @@ static void unsubscribe_drops_the_subscription()
     broker.publish_to(0, "plant/line1/cmd", "after", 0);
     broker.publish_to(0, "plant/line2/cmd", "barrier", 0);
     CHECK(receive(c, kept, 1).size() == 1, "the kept subscription still receives");
-    CHECK(pop(c.slot, dropped, nullptr) != 1, "no message reaches the dropped subscription");
+    CHECK(collect_for(c, dropped, QUIET_MS).empty(), "no message reaches the dropped subscription");
     release(c);
 }
 
@@ -493,7 +502,7 @@ static void malformed_packet_closes_with_protocol_violation(Malformed kind)
 
     CHECK(violated, "MQTT_CLIENT reports PROTOCOL_VIOLATION (16)");
     CHECK(scan_until({&c}, [&] { return broker.closed(0); }, SERVICE_DEADLINE_MS), "the connection is closed");
-    CHECK(drain(c.slot, sub).empty(), "no subscription queue gained a message");
+    CHECK(collect_for(c, sub, QUIET_MS).empty(), "no subscription queue gained a message");
     release(c);
 }
 
