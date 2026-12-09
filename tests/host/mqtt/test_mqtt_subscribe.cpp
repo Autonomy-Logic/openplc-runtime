@@ -214,6 +214,57 @@ static void over_long_message_is_refused_never_cut()
     release(c);
 }
 
+enum class LongTopic
+{
+    FitsTheBuffer,
+    OverTheBuffer
+};
+
+/** AC15 b3 (BR46): a topic over 254 bytes is refused with TOO_LONG, never stored, still acknowledged at QoS 1, and the connection stays open; it reaches the matching subscriptions when it fits the 2,048-byte incoming buffer, every wildcard subscription when it does not, never an exact filter. */
+static void over_long_topic_is_refused_never_dropped_silently(LongTopic size)
+{
+    const bool fits = size == LongTopic::FitsTheBuffer;
+    const std::string topic = "plant/" + std::string(fits ? 290 : 2990, 'a') + "/cmd";
+    std::printf("too long: a %zu-byte topic, %s the incoming buffer, is refused with TOO_LONG\n", topic.size(),
+                fits ? "within" : "over");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    uint8_t matching = 0;
+    uint8_t other_wildcard = 0;
+    uint8_t exact = 0;
+    const std::string other_filter = fits ? "plant/+/state" : "other/#";
+    CHECK(subscribe_active(c, "plant/+/cmd", 1, &matching), "plant/+/cmd becomes active");
+    CHECK(subscribe_active(c, other_filter, 1, &other_wildcard), "the other wildcard subscription becomes active");
+    CHECK(subscribe_active(c, "factory/line1/cmd", 1, &exact), "factory/line1/cmd becomes active");
+
+    broker.publish_to(0, topic, "x", 1, 5);
+    broker.publish_to(0, "factory/line1/cmd", "barrier", 0);
+    auto barrier = receive(c, exact, 1);
+    CHECK(barrier.size() == 1 && barrier[0].payload == "barrier", "the message after it is still delivered");
+
+    openplc_mqtt_err matching_rc = OPENPLC_MQTT_ERR_OK;
+    openplc_mqtt_err other_rc = OPENPLC_MQTT_ERR_OK;
+    openplc_mqtt_err exact_rc = OPENPLC_MQTT_ERR_OK;
+    auto matching_st = sub_status(c.slot, matching, &matching_rc);
+    sub_status(c.slot, other_wildcard, &other_rc);
+    sub_status(c.slot, exact, &exact_rc);
+    CHECK(matching_rc == OPENPLC_MQTT_ERR_TOO_LONG && matching_st.last_error_code == OPENPLC_MQTT_ERR_TOO_LONG,
+          "plant/+/cmd, which matches the topic, reports TOO_LONG (11)");
+    if (fits)
+        CHECK(other_rc != OPENPLC_MQTT_ERR_TOO_LONG, "plant/+/state, which does not match, reports nothing");
+    else
+        CHECK(other_rc == OPENPLC_MQTT_ERR_TOO_LONG, "other/#, a wildcard filter, reports TOO_LONG (11)");
+    CHECK(exact_rc != OPENPLC_MQTT_ERR_TOO_LONG, "the exact filter factory/line1/cmd never reports it");
+    CHECK(drain(c.slot, matching).empty() && drain(c.slot, other_wildcard).empty(), "the message was never stored");
+    bool acked = false;
+    for (const auto &p : broker.packets(0))
+        acked = acked || (p.type == fake_mqtt::PUBACK && p.body.size() == 2 && p.body[0] == 0 && p.body[1] == 5);
+    CHECK(acked, "the QoS 1 message got its PUBACK");
+    CHECK(c.status.connected && !broker.closed(0) && broker.connection_count() == 1, "the connection stayed open");
+    release(c);
+}
+
 /** TC58 / AC15 b3 (BR46): with no reads, D + 4 messages leave m1..mD queued, 4 lost and QUEUE_OVERFLOW; at QoS 1 each is still acknowledged. */
 static void full_queue_refuses_and_counts(uint8_t qos)
 {
@@ -454,6 +505,8 @@ int main()
             wildcard_subscription_reads_payload_and_actual_topic();
             only_matching_subscriptions_receive();
             over_long_message_is_refused_never_cut();
+            over_long_topic_is_refused_never_dropped_silently(LongTopic::FitsTheBuffer);
+            over_long_topic_is_refused_never_dropped_silently(LongTopic::OverTheBuffer);
             full_queue_refuses_and_counts(0);
             full_queue_refuses_and_counts(1);
             seventeenth_connection_gets_the_limit_code();
