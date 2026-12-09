@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "cJSON.h"
 #include "plugin_types.h"
 
 /** Highest byte index a location may use; the runtime's journal indexes are 16-bit. */
@@ -63,5 +64,8 @@ uint64_t iec_io_load_output(iec_size_t size, const void *plc_ptr);
 
 /** Read a whole text file (up to 16 MiB), heap-allocated; NULL with @p err filled on failure. */
 char *iec_io_read_file(const char *path, char *err, size_t err_size);
+
+/** A 16-bit value given as a JSON number or as a string in C notation ("0x6000"). */
+int iec_io_json_u16(const cJSON *item, uint16_t *out);
 
 #endif /* IEC_IO_H */

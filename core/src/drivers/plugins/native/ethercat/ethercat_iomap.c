@@ -22,24 +22,6 @@ int ecat_io_parse_iec_location(const char *loc_str, iec_location_t *loc)
 
 /* --- mapping file ------------------------------------------------------------------------ */
 
-static int parse_hex16(const cJSON *item, uint16_t *out)
-{
-    if (cJSON_IsNumber(item)) {
-        if (item->valuedouble < 0 || item->valuedouble > 0xFFFF)
-            return -1;
-        *out = (uint16_t)item->valueint;
-        return 0;
-    }
-    if (!cJSON_IsString(item))
-        return -1;
-    char *end = NULL;
-    unsigned long v = strtoul(item->valuestring, &end, 0);
-    if (end == item->valuestring || *end != '\0' || v > 0xFFFF)
-        return -1;
-    *out = (uint16_t)v;
-    return 0;
-}
-
 /* An entry may not repeat a key of its master, nor a location used anywhere in the mapping. */
 static int check_duplicates(const ecat_iomap_t *map, const ecat_iomap_master_t *mm,
                             const ecat_iomap_entry_t *me, const char *path, char *err,
@@ -145,7 +127,7 @@ int ecat_iomap_load(const char *path, ecat_iomap_t *map, char *err, size_t err_s
             const cJSON *index = cJSON_GetObjectItemCaseSensitive(e, "index");
             const cJSON *sub = cJSON_GetObjectItemCaseSensitive(e, "subindex");
             const cJSON *loc = cJSON_GetObjectItemCaseSensitive(e, "iec_location");
-            if (!cJSON_IsNumber(slave) || slave->valueint < 1 || parse_hex16(index, &me->index) ||
+            if (!cJSON_IsNumber(slave) || slave->valueint < 1 || iec_io_json_u16(index, &me->index) ||
                 !cJSON_IsNumber(sub) || sub->valueint < 0 || sub->valueint > 255 ||
                 !cJSON_IsString(loc) || strlen(loc->valuestring) >= sizeof(me->iec_location)) {
                 snprintf(err, err_size, "%s: master '%s' entry %d is malformed", path, mm->name,
@@ -202,7 +184,7 @@ static const cJSON *find_layout_entry(const cJSON *lm, const ecat_iomap_entry_t 
         const cJSON *index = cJSON_GetObjectItemCaseSensitive(e, "index");
         const cJSON *sub = cJSON_GetObjectItemCaseSensitive(e, "subindex");
         uint16_t idx = 0;
-        if (cJSON_IsNumber(slave) && slave->valueint == me->slave && parse_hex16(index, &idx) == 0 &&
+        if (cJSON_IsNumber(slave) && slave->valueint == me->slave && iec_io_json_u16(index, &idx) == 0 &&
             idx == me->index && cJSON_IsNumber(sub) && sub->valueint == me->subindex) {
             if (found == NULL)
                 found = e;

@@ -239,3 +239,21 @@ char *iec_io_read_file(const char *path, char *err, size_t err_size)
     text[n] = '\0';
     return text;
 }
+
+int iec_io_json_u16(const cJSON *item, uint16_t *out)
+{
+    if (cJSON_IsNumber(item)) {
+        if (item->valuedouble < 0 || item->valuedouble > 0xFFFF)
+            return -1;
+        *out = (uint16_t)item->valueint;
+        return 0;
+    }
+    if (!cJSON_IsString(item))
+        return -1;
+    char *end = NULL;
+    unsigned long v = strtoul(item->valuestring, &end, 0);
+    if (end == item->valuestring || *end != '\0' || v > 0xFFFF)
+        return -1;
+    *out = (uint16_t)v;
+    return 0;
+}
