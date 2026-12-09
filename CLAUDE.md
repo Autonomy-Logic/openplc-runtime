@@ -189,6 +189,12 @@ State management: `core/src/plc_app/plc_state_manager.cpp`
 - **Client plugin**: `core/src/drivers/plugins/native/ethercat/` joins EtherDOG's layout with `ethercat_iomapping.json`
 - Details: `docs/ETHERCAT.md`
 
+### PROFINET
+- **IO-Controller**: opennet, a separate process (its own repository); found through the session file `/run/runtime/opennet.json`
+- **Client plugin**: `core/src/drivers/plugins/native/profinet/` joins opennet's layout with `profinet_iomapping.json`;
+  it shares the daemon protocol client and IEC helpers in `core/src/drivers/plugins/native/daemon_link/` with the EtherCAT plugin
+- Details: `docs/PROFINET.md`
+
 ### Key Subsystems
 - **Scan cycle tracker**: `core/src/plc_app/scan_cycle_manager.c` - scan timing statistics
 - **Debug handler**: `core/src/plc_app/debug_handler.c` - STruC++ debugger PDUs (function codes 0x41-0x45);
