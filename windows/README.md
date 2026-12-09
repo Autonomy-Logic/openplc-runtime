@@ -11,6 +11,8 @@ The Windows installer bundles a complete MSYS2 environment with all required dep
 - `setup.iss` - Inno Setup script that creates the Windows installer
 - `StartOpenPLC.bat` - Windows launcher script that starts the runtime inside MSYS2
 - `provision-msys2.sh` - Script to install packages and configure MSYS2 (used during CI build)
+- `msys2-packages.lock` - The MSYS2 packages the installer bundles, one `<sha256>  <file>` per line
+- `install-msys2-packages.sh` - Downloads the packages of the lock from the MSYS2 repository, checks them and installs them
 
 ## Building the Installer
 
@@ -21,16 +23,44 @@ The installer is automatically built by GitHub Actions when:
 - The workflow is manually triggered via `workflow_dispatch`
 
 The workflow:
-1. Sets up MSYS2 on a Windows runner
-2. Installs all required packages (GCC, Python, CMake, etc.)
-3. Builds the OpenPLC Runtime
+1. Extracts a pinned MSYS2 base on a Windows runner (`MSYS2_BASE_RELEASE`, checked against
+   `MSYS2_BASE_SHA256`)
+2. Installs the exact packages listed in `msys2-packages.lock` (GCC, Python, CMake, etc.) with
+   `install-msys2-packages.sh`, each checked against its SHA-256, and stops when the Python it gets
+   is not the version named by `BUNDLED_PYTHON`
+3. Builds the OpenPLC Runtime with `install.sh --native`, and stops when that changed any MSYS2
+   package (`pacman -Q` before and after)
 4. Creates a Python virtual environment with all dependencies
 5. Packages everything into an Inno Setup installer
 6. Uploads the installer to GitHub Releases (for tag pushes)
 
+### Pinned MSYS2 versions
+
+MSYS2 is a rolling distribution: it ships one version of each package at a time and replaces it
+without notice. The installer build takes nothing from the current state of the distribution. The
+base (`MSYS2_BASE_RELEASE`, `MSYS2_BASE_FILE` and `MSYS2_BASE_SHA256` in the workflow) and every
+package (`msys2-packages.lock`) are fixed, so two builds of the same commit bundle the same MSYS2,
+the same compiler and the same Python.
+
+To move to newer versions, change them together in one commit:
+
+1. Set the three `MSYS2_BASE_*` values to a release of
+   https://github.com/msys2/msys2-installer/releases (the `.sfx.exe` file and its SHA-256).
+2. Replace the lines of `msys2-packages.lock` with the new package files of
+   https://repo.msys2.org/msys/x86_64/ and their SHA-256. The list must hold the packages
+   `install.sh --native` asks for and everything they depend on that the base does not have;
+   `pacman -U` refuses the list when a dependency is missing.
+3. Set `BUNDLED_PYTHON` to the Python minor version of the lock, and check that every plugin's
+   `requirements.txt` has releases for it (`asyncua` in the OPC-UA plugin is chosen by Python
+   version).
+
 ### Manual Build
 
 To build the installer manually on a Windows machine:
+
+These steps take the current MSYS2 packages, not the pinned ones. For the versions the released
+installer bundles, start from the pinned base and run `windows/install-msys2-packages.sh` in place of
+the `pacman` commands of step 2.
 
 1. Install MSYS2 from https://www.msys2.org/
 2. Open MSYS2 MSYS terminal and run:

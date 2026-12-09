@@ -161,7 +161,7 @@ class TestDataValueTimestamps:
         call = mock_server.write_attribute_calls[0]
         datavalue = call["datavalue"]
 
-        assert datavalue.StatusCode_.value == ua.StatusCodes.Good
+        assert datavalue.StatusCode.value == ua.StatusCodes.Good
 
 
 class TestWriteAttributeValue:

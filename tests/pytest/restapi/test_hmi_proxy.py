@@ -1240,3 +1240,35 @@ def test_init_twice_replaces_the_running_proxy(app, fast, sock_path, hmi_dir):
         assert len(second._threads) == 3
     finally:
         second.shutdown()
+
+
+# ---- the host socket's folder, per platform ---------------------------------------------
+
+
+def _folder_stat(tmp_path, mode: int) -> os.stat_result:
+    folder = tmp_path / f"hmi-{mode:o}"
+    folder.mkdir()
+    os.chmod(folder, mode)
+    return os.lstat(folder)
+
+
+@pytest.mark.parametrize("platform", ["cygwin", "msys"])
+def test_the_folder_mode_is_not_checked_on_windows(tmp_path, platform):
+    info = _folder_stat(tmp_path, 0o755)
+    assert hp.socket_dir_private(info, info.st_uid, platform)
+
+
+def test_a_folder_open_to_others_is_refused_on_linux(tmp_path):
+    info = _folder_stat(tmp_path, 0o755)
+    assert not hp.socket_dir_private(info, info.st_uid, "linux")
+
+
+def test_an_owner_only_folder_is_accepted_on_linux(tmp_path):
+    info = _folder_stat(tmp_path, 0o700)
+    assert hp.socket_dir_private(info, info.st_uid, "linux")
+
+
+@pytest.mark.parametrize("platform", ["linux", "cygwin"])
+def test_a_folder_of_another_user_is_refused_everywhere(tmp_path, platform):
+    info = _folder_stat(tmp_path, 0o700)
+    assert not hp.socket_dir_private(info, info.st_uid + 1, platform)

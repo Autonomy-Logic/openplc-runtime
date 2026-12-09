@@ -31,6 +31,7 @@ sys.path.insert(0, str(_plugin_dir))
 sys.path.insert(0, str(_opcua_dir))
 
 from asyncua import Server, Client, ua
+from opcua_utils import make_data_value
 
 
 class NotificationCollector:
@@ -245,11 +246,11 @@ class TestDataChangeNotifications:
 
         # Change value on server using write_attribute_value (like SynchronizationManager)
         new_value = 100
-        data_value = ua.DataValue(
-            Value=ua.Variant(new_value, ua.VariantType.Int32),
-            StatusCode_=ua.StatusCode(ua.StatusCodes.Good),
-            SourceTimestamp=datetime.now(timezone.utc),
-            ServerTimestamp=datetime.now(timezone.utc)
+        data_value = make_data_value(
+            ua.Variant(new_value, ua.VariantType.Int32),
+            ua.StatusCode(ua.StatusCodes.Good),
+            datetime.now(timezone.utc),
+            datetime.now(timezone.utc),
         )
         await server.write_attribute_value(server_vars["int_var"].nodeid, data_value)
 
@@ -393,11 +394,11 @@ class TestSubscriptionTimestamps:
 
         # Write with specific source timestamp
         source_ts = datetime.now(timezone.utc)
-        data_value = ua.DataValue(
-            Value=ua.Variant(777, ua.VariantType.Int32),
-            StatusCode_=ua.StatusCode(ua.StatusCodes.Good),
-            SourceTimestamp=source_ts,
-            ServerTimestamp=datetime.now(timezone.utc)
+        data_value = make_data_value(
+            ua.Variant(777, ua.VariantType.Int32),
+            ua.StatusCode(ua.StatusCodes.Good),
+            source_ts,
+            datetime.now(timezone.utc),
         )
         await server.write_attribute_value(server_vars["int_var"].nodeid, data_value)
 

@@ -56,6 +56,7 @@ try:
         convert_value_for_opcua,
         convert_value_for_plc,
         default_for_plc,
+        make_data_value,
         map_plc_to_opcua_type,
     )
 except ImportError:
@@ -71,6 +72,7 @@ except ImportError:
         convert_value_for_opcua,
         convert_value_for_plc,
         default_for_plc,
+        make_data_value,
         map_plc_to_opcua_type,
     )
 
@@ -274,23 +276,13 @@ class SynchronizationManager:
                     # address space is sound, the runtime just has nothing to
                     # give for this leaf right now (no program loaded, or the
                     # coordinates are out of bounds for the running one).
-                    return ua.DataValue(
-                        Value=variant,
-                        StatusCode_=ua.StatusCode(ua.StatusCodes.BadNoDataAvailable),
-                        SourceTimestamp=now,
-                        ServerTimestamp=now,
+                    return make_data_value(
+                        variant, ua.StatusCode(ua.StatusCodes.BadNoDataAvailable), now, now
                     )
-                return ua.DataValue(
-                    Value=variant,
-                    StatusCode_=ua.StatusCode(ua.StatusCodes.Good),
-                    SourceTimestamp=now,
-                    ServerTimestamp=now,
-                )
+                return make_data_value(variant, ua.StatusCode(ua.StatusCodes.Good), now, now)
             except Exception as e:
                 log_error(f"Read callback ({base_arr},{base_elem}) failed: {e}")
-                return ua.DataValue(
-                    StatusCode_=ua.StatusCode(ua.StatusCodes.BadInternalError)
-                )
+                return make_data_value(None, ua.StatusCode(ua.StatusCodes.BadInternalError))
 
         return callback
 
@@ -448,11 +440,11 @@ class SynchronizationManager:
     ) -> None:
         """Push one variant via write_attribute_value, tagging the DataValue
         so our own value_setter ignores it."""
-        data_value = ua.DataValue(
-            Value=variant,
-            StatusCode_=ua.StatusCode(status),
-            SourceTimestamp=self._cycle_timestamp,
-            ServerTimestamp=datetime.now(timezone.utc),
+        data_value = make_data_value(
+            variant,
+            ua.StatusCode(status),
+            self._cycle_timestamp,
+            datetime.now(timezone.utc),
         )
         self._push_dv_ids.add(id(data_value))
         try:

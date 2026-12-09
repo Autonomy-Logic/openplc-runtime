@@ -1,6 +1,9 @@
 # OPC-UA Plugin Dependencies for OpenPLC Runtime
-# Main OPC-UA library for async server implementation
-asyncua==1.1.8
+# Main OPC-UA library for async server implementation.
+# asyncua 1.1.8 cannot open a secure channel on Python 3.14 (the Windows bundle); asyncua 2
+# needs Python 3.11 or newer.
+asyncua==1.1.8; python_version < "3.14"
+asyncua==2.2.0; python_version >= "3.14"
 
 # System monitoring for network interface detection (optional on MSYS2/Cygwin)
 # The code has socket-based fallbacks when psutil is unavailable (see opcua_endpoints_config.py)
