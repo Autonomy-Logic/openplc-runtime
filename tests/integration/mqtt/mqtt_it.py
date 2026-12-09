@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 
+from mqtt_tls_it import TLS_VARIANTS
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures" / "mqtt"
@@ -38,6 +39,7 @@ VARIANTS = [
     "subscribe",
     "flood-sub",
     "program-b",
+    *TLS_VARIANTS,
 ]
 
 
@@ -120,9 +122,10 @@ def unblock_broker_port():
 
 
 class Runtime:
-    """One plc_main process running one fixture variant, its journal captured."""
+    """One plc_main process running one fixture variant, its journal captured; `env` adds
+    environment variables to plc_main's own."""
 
-    def __init__(self, libs, variant, logpath):
+    def __init__(self, libs, variant, logpath, env=None):
         self.libs = libs
         self.logpath = logpath
         try:
@@ -134,6 +137,7 @@ class Runtime:
         self.proc = subprocess.Popen(
             ["stdbuf", "-oL", "-eL", "./build/plc_main", "--print-logs"],
             cwd=WORK,
+            env={**os.environ, **env} if env else None,
             stdout=self.log,
             stderr=subprocess.STDOUT,
         )
@@ -242,8 +246,11 @@ class Mosquitto:
         self.starts = 0
         self.password_for_plc01 = None
 
-    def start(self, password_for_plc01=None):
-        """Starts it anonymous, or requiring a password with plc01's set to `password_for_plc01`."""
+    def start(self, password_for_plc01=None, extra_lines=()):
+        """Starts it anonymous, or requiring a password with plc01's set to `password_for_plc01`.
+
+        `extra_lines` go at the end of its config, such as a TLS listener's.
+        """
         self.password_for_plc01 = password_for_plc01
         self.starts += 1
         lines = [
@@ -266,6 +273,7 @@ class Mosquitto:
             subprocess.run(["mosquitto_passwd", "-b", "-c", str(pwfile), "plc01", password_for_plc01], check=True)
             os.chmod(pwfile, 0o600)
             lines += ["allow_anonymous false", f"password_file {pwfile}"]
+        lines += list(extra_lines)
         conf = self.dir / f"mosquitto_{self.starts}.conf"
         conf.write_text("\n".join(lines) + "\n")
         self.proc = subprocess.Popen(["mosquitto", "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)

@@ -121,6 +121,10 @@ struct BlockClient
     std::string client_id = "line1-plc";
     std::string username;
     std::string password;
+    bool tls = false;
+    std::string ca_cert;
+    std::string client_cert;
+    std::string client_key;
     bool enable = true;
     uint8_t slot = 0;
     openplc_mqtt_client_status status{};
@@ -137,7 +141,13 @@ struct BlockClient
         cfg.username_len = username.size();
         cfg.password = password.empty() ? nullptr : password.data();
         cfg.password_len = password.size();
-        cfg.tls = false;
+        cfg.tls = tls;
+        cfg.ca_cert_name = ca_cert.empty() ? nullptr : ca_cert.data();
+        cfg.ca_cert_name_len = ca_cert.size();
+        cfg.client_cert_name = client_cert.empty() ? nullptr : client_cert.data();
+        cfg.client_cert_name_len = client_cert.size();
+        cfg.client_key = client_key.empty() ? nullptr : client_key.data();
+        cfg.client_key_len = client_key.size();
         cfg.keep_alive_ms = 30000;
         cfg.connect_timeout_ms = 10000;
         openplc_mqtt_client_poll(&slot, &cfg, enable, &status);

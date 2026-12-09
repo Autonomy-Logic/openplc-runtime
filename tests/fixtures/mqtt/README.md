@@ -3,10 +3,11 @@
 These are editor projects for the MQTT integration suite (`tests/integration/mqtt/`). There is one project per input
 set, so no test writes a variable at run time. Each program drives its own inputs from a scan counter in a 10 ms task.
 
-All of them come from one template, `template/main.st.in`. The exception is `program-b`, which has no MQTT block and
-uses `template/program-b.st`. `make_variants.py` fills the template for each variant and writes the project files.
+All of them come from one template, `template/main.st.in`, except two kinds. `program-b` has no MQTT block and uses
+`template/program-b.st`. The `tls-*` variants use `template/tls.st.in`. `make_variants.py` fills the template for
+each variant and writes the project files.
 Each variant's generated Runtime v4 C++ is committed under `<variant>/src`.
-Every templated program also calls MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE. Only `two-clients`, `subscribe` and
+Every program from `main.st.in` also calls MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE. Only `two-clients`, `subscribe` and
 `flood-sub` give MQTT_SUBSCRIBE a rising edge, and none gives one to MQTT_UNSUBSCRIBE.
 
 | Variant | Broker | Client ID | What the program does | Tests |
@@ -19,6 +20,18 @@ Every templated program also calls MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE. Only `tw
 | `subscribe` | 10.0.0.5 | `sub-plc` | Once connected it subscribes to `plant/+/cmd` at QoS 1, with one rising edge of `EXECUTE` and never another. Each message it receives is reported on `plant/sub/report` as `rx=<topic>=<payload>`. 200 scans after each reconnection it reports `lost=<n>;lostcode=<code>`. | wiring, TC56, TC66 |
 | `flood-sub` | 10.0.0.5 | `flood-sub` | Once connected it subscribes to `plant/line1/#` at QoS 0 and reads at most one message per scan. While subscribed, it reports `lostcount=<LOST_COUNT>` on `plant/flood/report` every 100 scans. | AS-RT-03 |
 | `program-b` | none | none | Counts scans. | TC68 and AS-RT-04 (replacement, and the no-MQTT baseline) |
+| `tls-public` | `test.mosquitto.org:8886` | `tls-public` | A TLS client with the TLS input left unset, no CA name and no login. | TC70 row 1 |
+| `tls-plant` | `broker.plant.local` | `tls-plant` | A TLS client with the TLS input left unset, CA `plant-ca` and `plc01` / `Mq-pass-184`. | wiring, TC70 row 2, TC71 |
+| `tls-sysca` | `broker.plant.local` | `tls-sysca` | As `tls-plant`, with no CA name. | fail closed without a system CA bundle |
+| `tls-rt02` | `broker.plant.local` | `tls-rt02` | As `tls-plant`, with password `Mq-marker-RT02`. | AS-RT-02 |
+| `tls-cert-ec`, `tls-cert-rsa` | `broker.plant.local` | the variant name | As `tls-plant`, with client certificate `plc01-cert` and `CLIENT_KEY` set to the mark `IT-CLIENT-KEY`. | TC72, TC73 |
+
+Each `tls-*` program also runs a plain client, `<client ID>-r`, to 10.0.0.5. Once that client is connected, it reports
+its TLS client's state once on `plant/tls/<client ID>`: `connected`, or `err=<ERROR_ID>`. The test PKI is made per
+run, so the suite adds the rest when it builds these variants (`prepare_tls_variant` in
+`tests/integration/mqtt/mqtt_tls_it.py`). It adds `mqtt_it_certs.cpp`, the `openplc_project_certs` table with
+`plant-ca` and `plc01-cert`, to the program sources. In `tls-cert-ec` and `tls-cert-rsa` it also replaces the C++
+literal `"IT-CLIENT-KEY"` with the PEM of that run's client key.
 
 ## Regenerating
 
@@ -28,7 +41,8 @@ The `src/` folders come from the editor's own CLI, built from the editor worktre
 ```bash
 python3 tests/fixtures/mqtt/make_variants.py
 (cd ../openplc-editor && npm run build:cli:dev)
-for v in publish tc63-ok tc63-drop tc63-silent tc63-dns login-anon login-ok login-wrong two-clients flood subscribe flood-sub program-b; do
+for v in publish tc63-ok tc63-drop tc63-silent tc63-dns login-anon login-ok login-wrong two-clients flood subscribe flood-sub program-b \
+         tls-public tls-plant tls-sysca tls-rt02 tls-cert-ec tls-cert-rsa; do
   p="$PWD/tests/fixtures/mqtt/$v"
   rm -rf "$p/src" "$p/build"
   (cd ../openplc-editor && npx electron ./openplc-cli.dev.js --no-sandbox --ozone-platform=headless --disable-gpu \

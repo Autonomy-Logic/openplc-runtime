@@ -7,7 +7,8 @@
 # needs no plc_main. Add a test by appending it to TESTS below.
 # The HMI plugin's socket and build tests need the editor's hmi_access.h: tests/host/hmi/run.sh.
 # --sanitize builds and runs every test with AddressSanitizer and
-# UndefinedBehaviorSanitizer; any report fails the test.
+# UndefinedBehaviorSanitizer; any report fails the test. Test names
+# (the source's base name, such as test_mqtt_tls) run only those tests.
 
 set -euo pipefail
 
@@ -18,7 +19,7 @@ if [ "${1:-}" = "--sanitize" ]; then
   export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}"
   shift
 fi
-[ "$#" -eq 0 ] || { echo "usage: $0 [--sanitize]" >&2; exit 2; }
+ONLY=("$@")
 
 cd "$(dirname "$0")/../.."
 
@@ -52,13 +53,19 @@ TESTS=(
   "tests/host/mqtt/test_mqtt_session.cpp:core/src/plc_app/mqtt_bridge.c:core/src/plc_app/netsvc/*.c:core/src/plc_app/netsvc/*.cpp:core/src/plc_app/mqtt/*.c:core/src/plc_app/mqtt/*.cpp:core/src/plc_app/mqtt/coreMQTT/source/*.c"
   "tests/host/mqtt/test_mqtt_subscribe.cpp:core/src/plc_app/mqtt_bridge.c:core/src/plc_app/netsvc/*.c:core/src/plc_app/netsvc/*.cpp:core/src/plc_app/mqtt/*.c:core/src/plc_app/mqtt/*.cpp:core/src/plc_app/mqtt/coreMQTT/source/*.c"
   "tests/host/mqtt/test_mqtt_timing.cpp:core/src/plc_app/mqtt_bridge.c:core/src/plc_app/netsvc/*.c:core/src/plc_app/netsvc/*.cpp:core/src/plc_app/mqtt/*.c:core/src/plc_app/mqtt/*.cpp:core/src/plc_app/mqtt/coreMQTT/source/*.c"
+  "tests/host/mqtt/test_mqtt_tls.cpp:core/src/plc_app/mqtt_bridge.c:core/src/plc_app/netsvc/*.c:core/src/plc_app/netsvc/*.cpp:core/src/plc_app/mqtt/*.c:core/src/plc_app/mqtt/*.cpp:core/src/plc_app/mqtt/coreMQTT/source/*.c"
 )
 
 failures=0
+ran=0
 for entry in "${TESTS[@]}"; do
   test_src="${entry%%:*}"
   deps="${entry#*:}"
   name=$(basename "$test_src" .cpp)
+  if [ "${#ONLY[@]}" -gt 0 ] && ! printf '%s\n' "${ONLY[@]}" | grep -qxF "$name"; then
+    continue
+  fi
+  ran=$((ran + 1))
 
   printf '\n=== %s ===\n' "$name"
   # C sources are compiled as C, not C++.
@@ -74,7 +81,7 @@ for entry in "${TESTS[@]}"; do
     fi
   done
   # shellcheck disable=SC2086
-  if ! $CXX $CXXFLAGS $INCLUDES "$test_src" ${objs[@]+"${objs[@]}"} -o "$OUT/$name" -lpthread; then
+  if ! $CXX $CXXFLAGS $INCLUDES "$test_src" ${objs[@]+"${objs[@]}"} -o "$OUT/$name" -lpthread -lssl -lcrypto; then
     echo "  FAIL  $name did not compile"
     failures=$((failures + 1))
     continue
@@ -86,6 +93,10 @@ for entry in "${TESTS[@]}"; do
 done
 
 printf '\n'
+if [ "$ran" -eq 0 ]; then
+  echo "no host test named ${ONLY[*]}" >&2
+  exit 2
+fi
 if [ "$failures" -eq 0 ]; then
   echo "host tests: all passed"
 else

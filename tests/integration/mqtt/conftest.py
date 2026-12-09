@@ -19,6 +19,14 @@ import subprocess
 import pytest
 
 from mqtt_it import FIXTURES, LOG_SOCK, REPO, VARIANTS, WORK, Mosquitto, Runtime, StallServer, Subscriber, wait_until
+from mqtt_tls_it import (
+    PLANT_ADDR,
+    PLANT_HOST,
+    TLS_VARIANTS,
+    TlsRecorder,
+    build_pki,
+    prepare_tls_variant,
+)
 
 
 @pytest.fixture
@@ -32,8 +40,15 @@ def silent_dns():
 
 
 @pytest.fixture(scope="session")
-def built():
-    """plc_main and one program .so per variant, built once in the scratch copy."""
+def pki(tmp_path_factory):
+    """The per-run test PKI (mqtt_tls_it.build_pki), built once."""
+    return build_pki(tmp_path_factory.mktemp("pki"))
+
+
+@pytest.fixture(scope="session")
+def built(pki):
+    """plc_main and one program .so per variant, built once in the scratch copy; each TLS variant
+    is built with the test's certificate table and its per-run client key."""
     if not (WORK / "CMakeLists.txt").is_file():
         pytest.fail("OPENPLC_MQTT_WORK is not set to run.sh's scratch copy; run tests/integration/mqtt/run.sh")
     subprocess.run(["cmake", "-S", str(WORK), "-B", str(WORK / "build")], check=True, capture_output=True)
@@ -46,6 +61,8 @@ def built():
         generated = WORK / "core" / "generated"
         shutil.rmtree(generated, ignore_errors=True)
         shutil.copytree(FIXTURES / name / "src", generated)
+        if name in TLS_VARIANTS:
+            prepare_tls_variant(generated, name, pki)
         for stale in list((WORK / "build").glob("*.o")) + list((WORK / "build").glob("*.d")):
             stale.unlink()
         done = subprocess.run(["bash", "scripts/compile.sh"], cwd=WORK, capture_output=True, text=True)
@@ -68,11 +85,12 @@ def log_server():
 
 @pytest.fixture
 def runtime(built, log_server, tmp_path):
-    """Factory: runtime("publish") starts plc_main running that variant; killed after the test."""
+    """Factory: runtime("publish", env=None) starts plc_main running that variant, with `env` added
+    to its environment; killed after the test."""
     started = []
 
-    def start(variant):
-        rt = Runtime(built, variant, tmp_path / f"plc_main_{len(started)}.log")
+    def start(variant, env=None):
+        rt = Runtime(built, variant, tmp_path / f"plc_main_{len(started)}.log", env)
         started.append(rt)
         return rt
 
@@ -117,3 +135,29 @@ def stall_server():
     yield make
     for s in made:
         s.close()
+
+
+@pytest.fixture
+def plant_host():
+    """Resolves broker.plant.local to 10.0.0.66 through /etc/hosts, restored after the test."""
+    path = pathlib.Path("/etc/hosts")
+    saved = path.read_text()
+    path.write_text(f"{saved.rstrip()}\n{PLANT_ADDR} {PLANT_HOST}\n")
+    yield
+    path.write_text(saved)
+
+
+@pytest.fixture
+def tls_recorder(pki):
+    """Factory: tls_recorder("server-expired", version=None) listens on 10.0.0.66:8883 presenting
+    that certificate of the PKI (mqtt_tls_it.TlsRecorder); closed after the test."""
+    made = []
+
+    def make(cert, version=None):
+        r = TlsRecorder(pki / f"{cert}.crt", pki / f"{cert}.key", version)
+        made.append(r)
+        return r
+
+    yield make
+    for r in made:
+        r.close()

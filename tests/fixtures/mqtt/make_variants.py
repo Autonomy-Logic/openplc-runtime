@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Autonomy®
 
-"""Writes the MQTT fixture projects, one editor project per input set, from template/main.st.in.
+"""Writes the MQTT fixture projects, one editor project per input set, from template/main.st.in,
+and the TLS ones from template/tls.st.in.
 
 Each variant gets project.json, devices/configuration.json, devices/pin-mapping.json and
 pous/programs/main.st. The generated C++ (<variant>/src) comes from the editor CLI; see README.md.
@@ -69,6 +70,42 @@ VARIANTS = {
     },
 }
 
+TLS_COMMON = {
+    "BROKER": "broker.plant.local",
+    "PORT_ARG": "",
+    "USERNAME": "plc01",
+    "PASSWORD": "Mq-pass-184",
+    "CA_CERT": "plant-ca",
+    "CLIENT_CERT": "",
+    "CLIENT_KEY": "",
+}
+
+TLS_KEY_MARK = "IT-CLIENT-KEY"
+
+TLS_VARIANTS = {
+    "tls-public": {
+        "CLIENT_ID": "tls-public",
+        "BROKER": "test.mosquitto.org",
+        "PORT_ARG": ", PORT := 8886",
+        "USERNAME": "",
+        "PASSWORD": "",
+        "CA_CERT": "",
+    },
+    "tls-plant": {"CLIENT_ID": "tls-plant"},
+    "tls-sysca": {"CLIENT_ID": "tls-sysca", "CA_CERT": ""},
+    "tls-rt02": {"CLIENT_ID": "tls-rt02", "PASSWORD": "Mq-marker-RT02"},
+    "tls-cert-ec": {
+        "CLIENT_ID": "tls-cert-ec",
+        "CLIENT_CERT": "plc01-cert",
+        "CLIENT_KEY": TLS_KEY_MARK,
+    },
+    "tls-cert-rsa": {
+        "CLIENT_ID": "tls-cert-rsa",
+        "CLIENT_CERT": "plc01-cert",
+        "CLIENT_KEY": TLS_KEY_MARK,
+    },
+}
+
 PROJECT = {
     "meta": {"name": "", "type": "plc-project"},
     "data": {
@@ -94,8 +131,8 @@ DEVICE = {
 }
 
 
-def render(params):
-    text = (HERE / "template" / "main.st.in").read_text()
+def render(params, template="main.st.in"):
+    text = (HERE / "template" / template).read_text()
     for key, value in params.items():
         text = text.replace("{{" + key + "}}", value)
     if "{{" in text:
@@ -118,6 +155,8 @@ def write_project(name, program):
 def main():
     for name, overrides in VARIANTS.items():
         write_project(name, render(dict(COMMON, **overrides)))
+    for name, overrides in TLS_VARIANTS.items():
+        write_project(name, render(dict(TLS_COMMON, **overrides), "tls.st.in"))
     write_project("program-b", (HERE / "template" / "program-b.st").read_text())
     return 0
 

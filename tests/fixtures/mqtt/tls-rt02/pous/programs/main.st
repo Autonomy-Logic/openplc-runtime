@@ -1,0 +1,30 @@
+PROGRAM main
+  VAR
+    client : MQTT_CLIENT;
+    reporter : MQTT_CLIENT;
+    rep : MQTT_PUBLISH;
+    report : BOOL;
+    reported : BOOL;
+    report_text : STRING(254);
+  END_VAR
+
+  client(ENABLE := TRUE, BROKER := 'broker.plant.local', CLIENT_ID := 'tls-rt02', USERNAME := 'plc01', PASSWORD := 'Mq-marker-RT02', CA_CERT := 'plant-ca', CLIENT_CERT := '', CLIENT_KEY := '');
+  reporter(ENABLE := TRUE, BROKER := '10.0.0.5', CLIENT_ID := 'tls-rt02-r', TLS := FALSE);
+
+  IF NOT reported AND NOT report AND reporter.CONNECTED THEN
+    IF client.CONNECTED THEN
+      report_text := 'connected';
+      report := TRUE;
+    ELSIF client.ERROR THEN
+      report_text := CONCAT('err=', DINT_TO_STRING(client.ERROR_ID));
+      report := TRUE;
+    END_IF;
+  END_IF;
+
+  rep(CLIENT := reporter, EXECUTE := report, TOPIC := 'plant/tls/tls-rt02', PAYLOAD := report_text, QOS := 1);
+
+  IF report AND (rep.DONE OR rep.ERROR) THEN
+    reported := rep.DONE;
+    report := FALSE;
+  END_IF;
+END_PROGRAM
