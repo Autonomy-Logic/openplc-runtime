@@ -46,6 +46,8 @@ jobs:
             sqlite3
             msys2-w32api-headers
             msys2-w32api-runtime
+            openssl
+            openssl-devel
 
       - name: Cache MSYS2 packages
         uses: actions/cache@v4
@@ -54,6 +56,20 @@ jobs:
           key: msys2-mqtt-packages-${{ runner.os }}-${{ hashFiles('.github/workflows/windows-mqtt-build.yml') }}
           restore-keys: |
             msys2-mqtt-packages-${{ runner.os }}-
+
+      - name: Record the OpenSSL version and default CA locations
+        shell: msys2 {0}
+        run: |
+          openssl version
+          openssl version -d
+          dir=$(openssl version -d | sed -E 's/^OPENSSLDIR: "(.*)"$/\1/')
+          for path in "$dir/cert.pem" "$dir/certs"; do
+            if [ -e "$path" ]; then
+              ls -ld "$path"
+            else
+              echo "missing: $path"
+            fi
+          done
 
       - name: Build plc_main
         shell: msys2 {0}
