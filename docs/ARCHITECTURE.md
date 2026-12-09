@@ -363,9 +363,10 @@ image").
   built, whatever the result; an encrypted key never loads and never prompts.
 - Refusals before any connection, with nothing sent and no retry until the next enable:
   `CLIENT_CERT` or `CLIENT_KEY` with `TLS` FALSE is 7 (`CLIENT_CERT_REQUIRES_TLS`); a `CA_CERT` or
-  `CLIENT_CERT` name not in the table is 5 (`CERT_NAME_UNKNOWN`); an entry holding no readable
-  certificate is 4; a key that is missing, unreadable or does not match the certificate, or a key
-  without `CLIENT_CERT`, is 6 (`CLIENT_KEY_MISMATCH`).
+  `CLIENT_CERT` name not in the table, or a `CLIENT_KEY` with `CLIENT_CERT` empty, is 5
+  (`CERT_NAME_UNKNOWN`); an entry holding no readable certificate is 4; with `CLIENT_CERT` given, a
+  key that is empty, unreadable, encrypted or does not match the certificate is 6
+  (`CLIENT_KEY_MISMATCH`).
 - Handshake: verification failed (chain, expired or not yet valid, wrong host name or address) is 4
   (`CERT_INVALID`); any other handshake failure (a version below TLS 1.2, no shared cipher, an alert,
   the broker closing or resetting during the handshake) is 8 (`TLS_HANDSHAKE_FAILED`), also when

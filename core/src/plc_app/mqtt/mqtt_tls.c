@@ -101,7 +101,7 @@ static openplc_mqtt_err set_credentials(SSL_CTX *ctx, const mqtt_config *cfg)
     if (err != OPENPLC_MQTT_ERR_OK)
         return err;
     if (cfg->client_cert_name_len == 0)
-        return cfg->client_key_len > 0 ? OPENPLC_MQTT_ERR_CLIENT_KEY_MISMATCH : OPENPLC_MQTT_ERR_OK;
+        return cfg->client_key_len > 0 ? OPENPLC_MQTT_ERR_CERT_NAME_UNKNOWN : OPENPLC_MQTT_ERR_OK;
     err =
         mqtt_certs_read(cfg->client_cert_name, cfg->client_cert_name_len, present_client_cert, ctx);
     if (err != OPENPLC_MQTT_ERR_OK)
