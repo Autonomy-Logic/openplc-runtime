@@ -242,14 +242,14 @@ void test_safe_states_zero_freeze_and_value(void)
 {
     TEST_ASSERT_EQUAL_INT(0, load_device("", "", ""));
     TEST_ASSERT_EQUAL_INT(0, bind_layout());
-    pn_iomap_apply_safe_state(&bound.networks[0].devices[0], &args);
+    pn_iomap_apply_safe_state(&map.networks[0].devices[0], &args);
     TEST_ASSERT_EQUAL_HEX16(0, last_int_value);
     TEST_ASSERT_EQUAL_INT(0, last_bool_value);
 
     TEST_ASSERT_EQUAL_INT(0, load_device(",\"input_safe_state\":\"freeze\"", "", ""));
     TEST_ASSERT_EQUAL_INT(0, bind_layout());
     bool_writes = int_writes = 0;
-    pn_iomap_apply_safe_state(&bound.networks[0].devices[0], &args);
+    pn_iomap_apply_safe_state(&map.networks[0].devices[0], &args);
     TEST_ASSERT_EQUAL_INT(0, bool_writes + int_writes);
 
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, load_device(",\"input_safe_state\":\"value\",\"on_loss\":\"ignore\"",
@@ -257,7 +257,7 @@ void test_safe_states_zero_freeze_and_value(void)
                                   err);
     TEST_ASSERT_EQUAL_INT(PN_LOSS_IGNORE, map.networks[0].devices[0].on_loss);
     TEST_ASSERT_EQUAL_INT(0, bind_layout());
-    pn_iomap_apply_safe_state(&bound.networks[0].devices[0], &args);
+    pn_iomap_apply_safe_state(&map.networks[0].devices[0], &args);
     TEST_ASSERT_EQUAL_HEX16(0x1234, last_int_value);
     TEST_ASSERT_EQUAL_INT(1, last_bool_value);
 }

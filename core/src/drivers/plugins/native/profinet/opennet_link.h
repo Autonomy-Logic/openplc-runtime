@@ -61,4 +61,8 @@ int onl_status(dlink_t *link, cJSON **status, char *err, size_t err_size);
 /** Fetch the alarm ring entries from @p min_id on; the caller deletes @p alarms. */
 int onl_alarms(dlink_t *link, uint64_t min_id, cJSON **alarms, char *err, size_t err_size);
 
+/** Forward one raw command line to opennet over a short connection of its own. */
+int onl_forward_command(const char *session_file, const char *command_json, char *response,
+                        size_t response_size);
+
 #endif /* OPENNET_LINK_H */

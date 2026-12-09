@@ -22,12 +22,10 @@
 #include <errno.h>
 #include <libgen.h>
 #include <pthread.h>
-#include <sched.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 
 #include "../plugin_image_sizes.h"
@@ -40,10 +38,6 @@
 /* link_up result: the program's configuration cannot run on this bus, so retrying cannot help. */
 #define LINK_CONFIG_ERROR (-3)
 
-/* Used when the bus configuration gives no task_priority; EtherDOG's own default is 90. */
-#define DEFAULT_RELAY_PRIORITY 90
-/* Below the runtime's dispatcher (PLC_FIFO_DISPATCHER, 98) and watchdog (99), task_policy.h. */
-#define MAX_RELAY_PRIORITY 97
 #define RECV_TIMEOUT_MS 100
 #define SILENCE_RECONNECT_MS 1000
 #define RECONNECT_BACKOFF_MS 1000
@@ -57,7 +51,7 @@ static ecat_bound_map_t g_bound;
 static edl_link_t g_link;
 static bool g_linked = false;
 static bool g_have_map = false;
-static int g_relay_priority = DEFAULT_RELAY_PRIORITY;
+static int g_relay_priority = DLINK_DEFAULT_RELAY_PRIORITY;
 /* Relay buffers, sized at link up from the bound process images */
 static uint8_t *g_rx_frame;
 static size_t g_rx_frame_size;
@@ -71,12 +65,6 @@ static atomic_bool g_running = false;
 static bool g_relay_started = false;
 
 /* ----------------------------------------------------------------------------------------- */
-
-static void sleep_ms(int ms)
-{
-    struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
-    nanosleep(&ts, NULL);
-}
 
 /* Returns 0 with *resp heap-allocated (caller frees), or -1. */
 static int call_json(edl_link_t *link, const char *command, char **resp, int timeout)
@@ -123,9 +111,7 @@ static int configure_bus(const edl_session_t *session, char *err, size_t err_siz
             if (cJSON_IsNumber(p) && p->valueint > priority)
                 priority = p->valueint;
         }
-        g_relay_priority = priority < 1                    ? DEFAULT_RELAY_PRIORITY
-                           : priority > MAX_RELAY_PRIORITY ? MAX_RELAY_PRIORITY
-                                                           : priority;
+        g_relay_priority = dlink_relay_priority(priority);
     }
     cJSON_Delete(root);
     free(resp);
@@ -292,16 +278,14 @@ static void link_down(bool stop_bus)
 /* Link setup (JSON parsing, allocation, blocking calls) runs at normal scheduling. */
 static void drop_relay_priority(void)
 {
-    struct sched_param sp = { .sched_priority = 0 };
-    int rc = pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
+    int rc = dlink_thread_normal();
     if (rc != 0)
         plugin_logger_warn(&g_logger, "relay: cannot return to SCHED_OTHER: %s", strerror(rc));
 }
 
 static void apply_relay_priority(void)
 {
-    struct sched_param sp = { .sched_priority = g_relay_priority };
-    int rc = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+    int rc = dlink_thread_realtime(g_relay_priority);
     if (rc != 0)
         plugin_logger_warn(&g_logger, "relay: SCHED_FIFO(%d) unavailable: %s", g_relay_priority,
                            strerror(rc));
@@ -324,13 +308,6 @@ static void track_bus_state(int master, uint8_t flags)
     } else if (last != -1) {
         plugin_logger_info(&g_logger, "EtherCAT master %d: bus operational again", master);
     }
-}
-
-static uint64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
 /* The first bound master that has sent no valid frame for SILENCE_RECONNECT_MS, or -1. */
@@ -385,13 +362,13 @@ static void *relay_thread(void *arg)
                     snprintf(last_err, sizeof(last_err), "%s", err);
                 }
                 reported = true;
-                sleep_ms(RECONNECT_BACKOFF_MS);
+                dlink_sleep_ms(RECONNECT_BACKOFF_MS);
                 continue;
             }
             last_err[0] = '\0';
             plugin_logger_info(&g_logger, "EtherDOG link %s", reported ? "restored" : "up");
             reported = false;
-            uint64_t now = now_ms();
+            uint64_t now = dlink_now_ms();
             for (int i = 0; i < ECAT_IOMAP_MAX_MASTERS; i++)
                 last_rx[i] = now;
             apply_relay_priority();
@@ -406,9 +383,9 @@ static void *relay_thread(void *arg)
                                  &flags, &payload, &len);
         const ecat_bound_master_t *m = rc > 0 ? &g_bound.masters[master] : NULL;
         if (m != NULL && m->active)
-            last_rx[master] = now_ms();
+            last_rx[master] = dlink_now_ms();
 
-        int silent = rc < 0 ? -1 : silent_master(last_rx, now_ms());
+        int silent = rc < 0 ? -1 : silent_master(last_rx, dlink_now_ms());
         if (rc < 0 || silent >= 0) {
             if (rc < 0)
                 plugin_logger_warn(&g_logger,
@@ -550,36 +527,5 @@ void cleanup(void)
  */
 int execute_command(const char *command_json, char *response, size_t response_size)
 {
-    edl_session_t session;
-    edl_link_t link;
-    char err[512];
-    edl_init(&link);
-    if (edl_read_session(g_session_file, &session, err, sizeof(err)) != 0 ||
-        edl_connect(&link, &session, err, sizeof(err)) != 0) {
-        cJSON *resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "error", err);
-        char *text = cJSON_PrintUnformatted(resp);
-        snprintf(response, response_size, "%s", text ? text : "{\"error\":\"EtherDOG unavailable\"}");
-        free(text);
-        cJSON_Delete(resp);
-        return -1;
-    }
-    char *reply = NULL;
-    int rc = edl_call(&link, command_json, &reply, 30000);
-    edl_close(&link);
-    if (rc != 0) {
-        snprintf(response, response_size, "{\"error\":\"no reply from EtherDOG\"}");
-        return -1;
-    }
-    size_t len = strlen(reply);
-    if (len >= response_size) {
-        snprintf(response, response_size,
-                 "{\"error\":\"EtherDOG reply is %zu bytes, larger than the %zu-byte buffer\"}",
-                 len, response_size);
-        free(reply);
-        return -1;
-    }
-    memcpy(response, reply, len + 1);
-    free(reply);
-    return strstr(response, "\"error\"") != NULL ? -1 : 0;
+    return edl_forward_command(g_session_file, command_json, response, response_size);
 }

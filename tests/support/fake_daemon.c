@@ -44,8 +44,8 @@ static uint8_t last_output_flags;
 
 static void send_line(int fd, const char *text)
 {
-    send(fd, text, strlen(text), 0);
-    send(fd, "\n", 1, 0);
+    send(fd, text, strlen(text), MSG_NOSIGNAL);
+    send(fd, "\n", 1, MSG_NOSIGNAL);
 }
 
 static bool has_command(const char *line, const char *command)
@@ -97,37 +97,61 @@ static void handle(int fd, const char *line)
     send_line(fd, text ? text : "{\"error\":\"unknown\"}");
 }
 
+#define MAX_CLIENTS 8
+
+typedef struct {
+    int fd;
+    char buf[4096];
+    size_t used;
+} client_t;
+
+/* Read what one client sent and answer each complete line; false when it closed. */
+static bool serve_client(client_t *c)
+{
+    ssize_t n = recv(c->fd, c->buf + c->used, sizeof(c->buf) - 1 - c->used, 0);
+    if (n <= 0)
+        return false;
+    c->used += (size_t)n;
+    c->buf[c->used] = '\0';
+    char *nl;
+    while ((nl = strchr(c->buf, '\n')) != NULL) {
+        *nl = '\0';
+        handle(c->fd, c->buf);
+        c->used -= (size_t)(nl + 1 - c->buf);
+        memmove(c->buf, nl + 1, c->used + 1);
+    }
+    return true;
+}
+
 static void *serve_control(void *arg)
 {
     (void)arg;
+    static client_t clients[MAX_CLIENTS];
+    int count = 0;
     while (atomic_load(&serving)) {
-        struct pollfd p = { .fd = listen_fd, .events = POLLIN };
-        if (poll(&p, 1, 50) <= 0)
+        struct pollfd p[MAX_CLIENTS + 1];
+        p[0] = (struct pollfd){ .fd = listen_fd, .events = count < MAX_CLIENTS ? POLLIN : 0 };
+        for (int i = 0; i < count; i++)
+            p[i + 1] = (struct pollfd){ .fd = clients[i].fd, .events = POLLIN };
+        if (poll(p, (nfds_t)count + 1, 50) <= 0)
             continue;
-        int fd = accept(listen_fd, NULL, NULL);
-        if (fd < 0)
-            continue;
-        char buf[4096];
-        size_t used = 0;
-        while (atomic_load(&serving)) {
-            struct pollfd c = { .fd = fd, .events = POLLIN };
-            if (poll(&c, 1, 50) <= 0)
+        for (int i = count - 1; i >= 0; i--) {
+            if (p[i + 1].revents == 0 || serve_client(&clients[i]))
                 continue;
-            ssize_t n = recv(fd, buf + used, sizeof(buf) - 1 - used, 0);
-            if (n <= 0)
-                break;
-            used += (size_t)n;
-            buf[used] = '\0';
-            char *nl;
-            while ((nl = strchr(buf, '\n')) != NULL) {
-                *nl = '\0';
-                handle(fd, buf);
-                used -= (size_t)(nl + 1 - buf);
-                memmove(buf, nl + 1, used + 1);
+            close(clients[i].fd);
+            clients[i] = clients[--count];
+        }
+        if (p[0].revents & POLLIN) {
+            int fd = accept(listen_fd, NULL, NULL);
+            if (fd >= 0) {
+                clients[count].fd = fd;
+                clients[count].used = 0;
+                count++;
             }
         }
-        close(fd);
     }
+    for (int i = 0; i < count; i++)
+        close(clients[i].fd);
     return NULL;
 }
 

@@ -170,3 +170,10 @@ int onl_alarms(dlink_t *link, uint64_t min_id, cJSON **alarms, char *err, size_t
     }
     return onl_request(link, "alarms", params, CALL_TIMEOUT_MS, alarms, err, err_size);
 }
+
+int onl_forward_command(const char *session_file, const char *command_json, char *response,
+                        size_t response_size)
+{
+    return dlink_forward_command(&OPENNET_PROFILE, session_file, command_json, response,
+                                 response_size);
+}

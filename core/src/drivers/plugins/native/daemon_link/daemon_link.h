@@ -131,4 +131,30 @@ int dlink_send_outputs(dlink_t *link, int unit, const uint8_t *payload, size_t l
 /** Close the data socket (and unlink its path) and the control connection; frees buffers. */
 void dlink_close(dlink_t *link);
 
+/**
+ * @brief Forward one raw command line to the daemon over a short connection of its own.
+ * @return 0 with the reply in @p response, or -1 with an {"error": ...} object there
+ */
+int dlink_forward_command(const dlink_profile_t *profile, const char *session_file,
+                          const char *command_json, char *response, size_t response_size);
+
+/** Relay priority when the bus configuration gives none; the daemons' own default. */
+#define DLINK_DEFAULT_RELAY_PRIORITY 90
+/** Highest relay priority: below the runtime's dispatcher (98) and watchdog (99). */
+#define DLINK_MAX_RELAY_PRIORITY 97
+
+/** @p priority within 1..DLINK_MAX_RELAY_PRIORITY, or the default when it is below 1. */
+int dlink_relay_priority(int priority);
+
+/** Move the calling thread to SCHED_FIFO at @p priority; returns 0 or an errno value. */
+int dlink_thread_realtime(int priority);
+
+/** Move the calling thread back to SCHED_OTHER; returns 0 or an errno value. */
+int dlink_thread_normal(void);
+
+/** Milliseconds of the monotonic clock. */
+uint64_t dlink_now_ms(void);
+
+void dlink_sleep_ms(int ms);
+
 #endif /* DAEMON_LINK_H */

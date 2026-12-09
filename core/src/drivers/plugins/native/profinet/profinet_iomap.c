@@ -274,6 +274,7 @@ static int load_network(pn_iomap_t *map, const cJSON *n, pn_iomap_network_t *net
                  net->device_count);
         /* Counted first so a failed device's entries are freed with the map. */
         pn_iomap_device_t *dev = &net->devices[net->device_count++];
+        dev->ordinal = map->device_total++;
         if (load_device(map, net, d, dev, dev_where, err, err_size) != 0)
             return -1;
     }
@@ -447,7 +448,6 @@ static int bind_entry(const cJSON *ln, const pn_iomap_network_t *net, const pn_i
         .plc_ptr = iec_io_resolve_ptr(&me->loc, args),
         .index = me->loc.byte_index,
         .bit = me->loc.size == IEC_SIZE_BIT ? me->loc.bit_index : 0,
-        .safe_value = me->safe_value,
     };
     return 0;
 }
@@ -480,9 +480,7 @@ static int bind_network(const cJSON *ln, const pn_iomap_network_t *net,
     for (int di = 0; di < net->device_count; di++) {
         const pn_iomap_device_t *dev = &net->devices[di];
         pn_bound_device_t *bd = &bn->devices[bn->device_count++];
-        snprintf(bd->reference, sizeof(bd->reference), "%s", dev->reference);
-        bd->safe_state = dev->safe_state;
-        bd->on_loss = dev->on_loss;
+        bd->source = dev;
 
         const cJSON *status = find_layout_entry(ln, dev->reference, "device_status", "input", -1, 0);
         uint32_t status_bit, status_len;
@@ -604,14 +602,18 @@ void pn_iomap_publish_inputs(const pn_bound_device_t *dev, const uint8_t *payloa
     }
 }
 
-void pn_iomap_apply_safe_state(const pn_bound_device_t *dev, plugin_runtime_args_t *args)
+void pn_iomap_apply_safe_state(const pn_iomap_device_t *dev, plugin_runtime_args_t *args)
 {
     if (dev->safe_state == PN_SAFE_FREEZE)
         return;
-    for (int i = 0; i < dev->input_count; i++) {
-        const pn_xfer_t *x = &dev->inputs[i];
-        uint64_t v = dev->safe_state == PN_SAFE_VALUE ? x->safe_value : 0;
-        iec_io_journal_input(args, x->size, x->index, x->bit, v);
+    for (int i = 0; i < dev->entry_count; i++) {
+        const pn_iomap_entry_t *e = &dev->entries[i];
+        if (e->loc.direction != IEC_DIR_INPUT ||
+            (uint32_t)e->loc.byte_index >= iec_io_table_reach(&e->loc, args))
+            continue;
+        uint64_t v = dev->safe_state == PN_SAFE_VALUE ? e->safe_value : 0;
+        iec_io_journal_input(args, e->loc.size, e->loc.byte_index,
+                             e->loc.size == IEC_SIZE_BIT ? e->loc.bit_index : 0, v);
     }
 }
 

@@ -48,6 +48,7 @@ typedef struct {
 
 typedef struct {
     char reference[PN_IOMAP_NAME_LEN];
+    int ordinal; /* position among all the devices of the file */
     pn_safe_state_t safe_state;
     pn_on_loss_t on_loss;
     pn_iomap_entry_t *entries; /* heap */
@@ -63,6 +64,7 @@ typedef struct {
 typedef struct {
     pn_iomap_network_t networks[PN_IOMAP_MAX_NETWORKS];
     int network_count;
+    int device_total;
 } pn_iomap_t;
 
 /** One resolved copy between a frame payload and a PLC variable. */
@@ -72,13 +74,10 @@ typedef struct {
     void *plc_ptr; /* outputs: variable read under image_lock */
     int index;     /* inputs: element of the %I table */
     int bit;
-    uint64_t safe_value;
 } pn_xfer_t;
 
 typedef struct {
-    char reference[PN_IOMAP_NAME_LEN];
-    pn_safe_state_t safe_state;
-    pn_on_loss_t on_loss;
+    const pn_iomap_device_t *source; /* the mapping must outlive the bound map */
     uint32_t status_byte; /* device_status octet in the input region */
     pn_xfer_t *inputs;    /* heap */
     int input_count;
@@ -125,8 +124,11 @@ void pn_iomap_unbind(pn_bound_map_t *bound);
 void pn_iomap_publish_inputs(const pn_bound_device_t *dev, const uint8_t *payload,
                              plugin_runtime_args_t *args);
 
-/** Drive one device's inputs to its safe state; a no-op for PN_SAFE_FREEZE. */
-void pn_iomap_apply_safe_state(const pn_bound_device_t *dev, plugin_runtime_args_t *args);
+/**
+ * Drive one device's mapped inputs to its safe state (lock-free); a no-op for PN_SAFE_FREEZE.
+ * Works without a layout, so it also applies while opennet is unreachable.
+ */
+void pn_iomap_apply_safe_state(const pn_iomap_device_t *dev, plugin_runtime_args_t *args);
 
 /** Fill @p payload (zeroed first) from the %Q image. Call between image_lock/unlock. */
 void pn_iomap_collect_outputs(const pn_bound_network_t *net, uint8_t *payload, size_t len);

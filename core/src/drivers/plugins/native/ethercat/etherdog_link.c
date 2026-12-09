@@ -72,3 +72,10 @@ void edl_close(edl_link_t *link)
 {
     dlink_close(link);
 }
+
+int edl_forward_command(const char *session_file, const char *command_json, char *response,
+                        size_t response_size)
+{
+    return dlink_forward_command(&ETHERDOG_PROFILE, session_file, command_json, response,
+                                 response_size);
+}

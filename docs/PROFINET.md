@@ -80,3 +80,70 @@ data, is a configuration error naming the device, slot and subslot.
 
 PROFINET IO data is big-endian: 16, 32 and 64-bit values are converted to and from the PLC's byte
 order by the plugin.
+
+## What the plugin does
+
+When the PLC program starts, a relay thread connects to opennet, has it load the bus configuration
+named in the session file (stopping networks left started first), starts the networks, binds the
+I/O mapping to the layout and opens the data sessions. Then, for each input frame of a network:
+
+1. For each mapped device, the frame's `device_status` octet says whether the device is `RUNNING`
+   with valid data. If so, its inputs are written to the `%I` image; if not, its inputs go to the
+   device's `input_safe_state`, once per loss.
+2. The `%Q` image is read under the image lock and sent back as one output frame.
+
+The relay runs at SCHED_FIFO with the highest `controller.task_priority` of the bus configuration
+(default 90, at most 97) while the link is up. The PLC scan never waits on PROFINET.
+
+A second thread polls opennet every 500 ms for its alarm ring and device states, and writes them
+to the runtime log:
+
+| Event | Level | Text |
+| --- | --- | --- |
+| Alarm | warn (info when every diagnosis in it disappears) | Device, network, slot, subslot, alarm type and code, the AlarmSpecifier flags that are set, each diagnosis. |
+| AR ended by an ERR-RTA | warn | Device, who ended it, the decoded reason and the PNIO status. |
+| Device running | info | Device and network. |
+| Device lost or not connected | warn (info with `on_loss: ignore`) | opennet's reason and what the inputs do. |
+| Device replaced (same reference, new MAC) | info | Both MAC addresses. |
+
+## Failures
+
+| Situation | Behaviour |
+| --- | --- |
+| opennet unreachable, its session file missing, or `start` refused | The plugin is degraded: every mapped device's inputs go to their safe state, one log line per distinct reason, a retry every second. The PLC keeps running. |
+| No input frame from a network for 1 s, or a data socket error | As above; the link is brought up again from the start. |
+| A device is not `RUNNING` or its data is not valid | That device's inputs go to their safe state; with `on_loss: degrade` the plugin is degraded until it is back. |
+| `PROFINET is disabled` in the session file | The reason is logged once; the plugin stays degraded. |
+| The bus configuration is refused, or the mapping does not bind to the layout | A configuration error: the networks are stopped and the PLC is asked to stop, with the reason. |
+
+Outputs are opennet's concern while the plugin is not sending: after 100 ms without a valid output
+frame it drives them to the bus configuration's `output_safe_state`.
+
+## Statistics
+
+The plugin's object in the runtime's `STATS` reply (key `profinet`):
+
+```json
+{"networks": [{"name": "line_a", "cycle_count": 2500, "overruns": 0, "watchdog_trips": 0,
+               "frames_dropped": 0,
+               "devices": [{"reference": "io-1", "state": "RUNNING", "up": true, "losses": 0,
+                            "missed_frames": 0, "last_alarm": "Diagnosis slot 5 subslot 0x0001"}]}],
+ "state": "running"}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `state` | `running`, `degraded` (link down, or a device with `on_loss: degrade` is not up) or `stopped`. |
+| `reason` | Why the link is down, when it is. |
+| `networks[].cycle_count`, `overruns`, `watchdog_trips`, `frames_dropped` | opennet's counters for the network. |
+| `devices[].state` | opennet's device state, `UNKNOWN` while the link is down. |
+| `devices[].up` | The device is exchanging valid data with the PLC. |
+| `devices[].losses` | Times opennet lost the device while it was running. |
+| `devices[].missed_frames` | Input frames in which the device had no valid data. |
+| `devices[].last_alarm` | Short text of the device's last alarm or AR end. |
+| `devices_omitted` | Devices left out because the object must fit the 1024-byte slot. |
+
+## Commands
+
+`execute_command` forwards a raw opennet command line (for example `{"command":"status"}`) over a
+short connection of its own and returns opennet's reply.

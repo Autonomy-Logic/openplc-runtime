@@ -77,6 +77,10 @@ int edl_send_outputs(edl_link_t *link, int master, const uint8_t *payload, size_
 /** Close the data socket (and unlink its path) and the control connection; frees buffers. */
 void edl_close(edl_link_t *link);
 
+/** Forward one raw command line to EtherDOG over a short connection of its own. */
+int edl_forward_command(const char *session_file, const char *command_json, char *response,
+                        size_t response_size);
+
 /** Input frame flags. */
 #define EDL_FLAG_VALID DLINK_FLAG_VALID
 #define EDL_FLAG_WKC_OK 0x02

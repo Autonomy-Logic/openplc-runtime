@@ -15,12 +15,20 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
+
+/* A peer that closed must fail the call, not raise SIGPIPE in plc_main. */
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 
 #define KIND_OUTPUTS 1
 #define KIND_INPUTS 2
@@ -154,7 +162,7 @@ int dlink_call(dlink_t *link, const char *request, char **response, int timeout_
     const char *p = request;
     size_t left = len;
     while (left > 0) {
-        ssize_t n = send(link->ctl_fd, p, left, 0);
+        ssize_t n = send(link->ctl_fd, p, left, MSG_NOSIGNAL);
         if (n < 0) {
             if (errno == EINTR)
                 continue;
@@ -163,7 +171,7 @@ int dlink_call(dlink_t *link, const char *request, char **response, int timeout_
         p += n;
         left -= (size_t)n;
     }
-    if (send(link->ctl_fd, "\n", 1, 0) != 1)
+    if (send(link->ctl_fd, "\n", 1, MSG_NOSIGNAL) != 1)
         return -1;
 
     for (;;) {
@@ -454,4 +462,78 @@ void dlink_close(dlink_t *link)
     link->tx_frame = NULL;
     link->tx_payload_cap = 0;
     memset(link->open, 0, sizeof(link->open));
+}
+
+int dlink_forward_command(const dlink_profile_t *profile, const char *session_file,
+                          const char *command_json, char *response, size_t response_size)
+{
+    dlink_session_t session;
+    dlink_t link;
+    char err[512];
+    dlink_init(&link, profile);
+    if (dlink_read_session(profile, session_file, &session, err, sizeof(err)) != 0 ||
+        dlink_connect(&link, &session, NULL, err, sizeof(err)) != 0) {
+        cJSON *resp = cJSON_CreateObject();
+        cJSON_AddStringToObject(resp, "error", err);
+        char *text = cJSON_PrintUnformatted(resp);
+        if (text != NULL)
+            snprintf(response, response_size, "%s", text);
+        else
+            snprintf(response, response_size, "{\"error\":\"%s unavailable\"}", profile->daemon);
+        free(text);
+        cJSON_Delete(resp);
+        return -1;
+    }
+    char *reply = NULL;
+    int rc = dlink_call(&link, command_json, &reply, 30000);
+    dlink_close(&link);
+    if (rc != 0) {
+        snprintf(response, response_size, "{\"error\":\"no reply from %s\"}", profile->daemon);
+        return -1;
+    }
+    size_t len = strlen(reply);
+    if (len >= response_size) {
+        snprintf(response, response_size,
+                 "{\"error\":\"%s reply is %zu bytes, larger than the %zu-byte buffer\"}",
+                 profile->daemon, len, response_size);
+        free(reply);
+        return -1;
+    }
+    memcpy(response, reply, len + 1);
+    free(reply);
+    return strstr(response, "\"error\"") != NULL ? -1 : 0;
+}
+
+/* --- relay thread helpers -------------------------------------------------------------- */
+
+int dlink_relay_priority(int priority)
+{
+    if (priority < 1)
+        return DLINK_DEFAULT_RELAY_PRIORITY;
+    return priority > DLINK_MAX_RELAY_PRIORITY ? DLINK_MAX_RELAY_PRIORITY : priority;
+}
+
+int dlink_thread_realtime(int priority)
+{
+    struct sched_param sp = { .sched_priority = priority };
+    return pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+}
+
+int dlink_thread_normal(void)
+{
+    struct sched_param sp = { .sched_priority = 0 };
+    return pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
+}
+
+uint64_t dlink_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+void dlink_sleep_ms(int ms)
+{
+    struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    nanosleep(&ts, NULL);
 }
