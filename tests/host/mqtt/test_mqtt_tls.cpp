@@ -141,13 +141,28 @@ static void check_code(const BlockClient &c, openplc_mqtt_err want, const char *
     }
 }
 
-/** TC71 row 4 / AC06 b5: a CA_CERT name the certificate list lacks reports CERT_NAME_UNKNOWN (5) and opens no connection. */
-static void unknown_ca_name_sends_nothing()
+/** The certificate name a CERT_NAME_UNKNOWN case leaves unusable. */
+enum class UnknownName
 {
-    std::printf("TC71: CA \"old-ca\", not in the certificate list, reports 5 and sends nothing\n");
+    CaNotListed,
+    ClientCertEmptyWithKey
+};
+
+/** TC71 row 4 / AC06 b5: a CA_CERT name the certificate list lacks, or a CLIENT_KEY with CLIENT_CERT empty, reports CERT_NAME_UNKNOWN (5) and opens no connection. */
+static void unknown_certificate_name_sends_nothing(UnknownName input)
+{
     fake_mqtt::Broker broker;
     BlockClient c = tls_client(broker);
-    c.ca_cert = "old-ca";
+    if (input == UnknownName::CaNotListed)
+    {
+        std::printf("TC71: CA \"old-ca\", not in the certificate list, reports 5 and sends nothing\n");
+        c.ca_cert = "old-ca";
+    }
+    else
+    {
+        std::printf("TC71: a valid CLIENT_KEY with CLIENT_CERT empty reports 5 and sends nothing\n");
+        c.client_key = pki().client_key;
+    }
 
     CHECK(refused(c), "MQTT_CLIENT reports an error");
 
@@ -199,7 +214,8 @@ int main()
         []
         {
             mqtt_service_set_project_certs(project_certs(), PROJECT_CERTS_COUNT);
-            unknown_ca_name_sends_nothing();
+            unknown_certificate_name_sends_nothing(UnknownName::CaNotListed);
+            unknown_certificate_name_sends_nothing(UnknownName::ClientCertEmptyWithKey);
             mismatching_client_key_sends_nothing();
             client_certificate_without_tls_sends_nothing();
             mqtt_service_set_project_certs(nullptr, 0);
