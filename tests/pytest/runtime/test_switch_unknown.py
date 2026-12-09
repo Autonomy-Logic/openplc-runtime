@@ -22,14 +22,20 @@ class _RecordingSocket:
         self.sent = b""
         self.timeout: Optional[float] = None
         self.recv_timeout: Optional[float] = None
+        self.blocking = True
 
     def sendall(self, data: bytes) -> None:
         self.sent += data
+
+    def setblocking(self, flag: bool) -> None:
+        self.blocking = flag
 
     def settimeout(self, timeout: Optional[float]) -> None:
         self.timeout = timeout
 
     def recv(self, size: int) -> bytes:
+        if not self.blocking or not self.sent:
+            raise BlockingIOError
         self.recv_timeout = self.timeout
         reply, self.reply = self.reply, b""
         return reply

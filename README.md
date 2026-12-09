@@ -373,8 +373,8 @@ The OpenPLC Editor handles self-signed certificates automatically. For advanced 
 
 Uploaded ZIP files undergo comprehensive security validation:
 - Path traversal prevention
-- Size limits (10 MB per file, 50 MB total)
-- ZIP bomb detection (compression ratio check)
+- Size limits (128 MB per file, 512 MB total)
+- ZIP bomb detection (compression ratio check; stored or deflate entries only)
 - Extension whitelist (blocks .exe, .dll, .sh, .bat, .js, .vbs, .scr)
 - macOS metadata removal
 

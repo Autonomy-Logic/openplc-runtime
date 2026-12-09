@@ -100,7 +100,7 @@ static void declare_switch_ownership(plugin_instance_t *plugin)
     plc_switch_owner_declare(id, owns);
 }
 
-/** Forgets the switch owners that are not among the plugins configured in @p driver. */
+/** Forgets the switch owners that are not among the non-degraded plugins of @p driver. */
 static void forget_unconfigured_switch_owners(const plugin_driver_t *driver)
 {
     char ids[MAX_PLUGINS][PLC_SWITCH_OWNER_ID_SIZE];
@@ -108,6 +108,10 @@ static void forget_unconfigured_switch_owners(const plugin_driver_t *driver)
     size_t count = 0;
     for (int i = 0; i < driver->plugin_count && i < MAX_PLUGINS; i++)
     {
+        if (driver->plugins[i].degraded)
+        {
+            continue;
+        }
         plugin_switch_owner_id(&driver->plugins[i], ids[count], sizeof(ids[count]));
         present[count] = ids[count];
         count++;
@@ -374,12 +378,30 @@ int plugin_driver_update_config(plugin_driver_t *driver, const char *config_file
         log_info("Successfully copied default config to %s", config_file);
     }
 
+    const int migrate_rc = plugin_config_migrate_legacy_file(config_file);
+    if (migrate_rc == PLUGIN_CONFIG_MIGRATE_FILE_DAMAGED)
+    {
+        log_error(
+            "[PLUGIN] rewriting the legacy ethercat config path in %s failed and its original "
+            "content could not be restored; the file may be truncated, compare it with "
+            "plugins_default.conf",
+            config_file);
+        return -1;
+    }
+    if (migrate_rc == PLUGIN_CONFIG_MIGRATE_NOT_WRITTEN)
+    {
+        log_warn("[PLUGIN] could not rewrite the legacy ethercat config path in %s; the file was "
+                 "left unchanged and the migration applies to this load only",
+                 config_file);
+    }
+
     plugin_config_t configs[MAX_PLUGINS];
     int config_count = parse_plugin_config(config_file, configs, MAX_PLUGINS);
     if (config_count < 0)
     {
         return -1;
     }
+    plugin_config_migrate_legacy_entries(configs, config_count);
 
     /* Tear down ALL old plugins by their CURRENT stored type (not the
      * new config's type), so a slot whose type changed does not leak
@@ -739,6 +761,17 @@ bool plugin_driver_all_understand_per_table_sizes(plugin_driver_t *driver,
     return true;
 }
 
+/* Marks a disabled plugin whose init step (named by step) failed as degraded, forgets any switch
+ * ownership it declared, and warns that the runtime continues without it. */
+static void degrade_disabled_plugin(const plugin_driver_t *driver, plugin_instance_t *plugin,
+                                    const char *step)
+{
+    log_warn("[PLUGIN] disabled plugin '%s': %s failed - continuing without it",
+             plugin->config.name, step);
+    plugin->degraded = 1;
+    forget_unconfigured_switch_owners(driver);
+}
+
 int plugin_driver_init(plugin_driver_t *driver)
 {
     if (!driver)
@@ -789,6 +822,11 @@ int plugin_driver_init(plugin_driver_t *driver)
             if (deliver_image_sizes(plugin) != 0)
             {
                 Py_DECREF(args);
+                if (!plugin->config.enabled)
+                {
+                    degrade_disabled_plugin(driver, plugin, "image size delivery");
+                    continue;
+                }
                 if (have_gil)
                     PyGILState_Release(local_gstate);
                 return -1;
@@ -804,6 +842,11 @@ int plugin_driver_init(plugin_driver_t *driver)
             if (!result)
             {
                 PyErr_Print();
+                if (!plugin->config.enabled)
+                {
+                    degrade_disabled_plugin(driver, plugin, "Python init");
+                    continue;
+                }
                 log_error("Python init function failed for plugin: %s", plugin->config.name);
 
                 if (have_gil)
@@ -839,6 +882,11 @@ int plugin_driver_init(plugin_driver_t *driver)
             if (deliver_image_sizes(plugin) != 0)
             {
                 free_structured_args(args);
+                if (!plugin->config.enabled)
+                {
+                    degrade_disabled_plugin(driver, plugin, "image size delivery");
+                    continue;
+                }
                 if (have_gil)
                     PyGILState_Release(local_gstate);
                 return -1;
@@ -848,6 +896,12 @@ int plugin_driver_init(plugin_driver_t *driver)
             int result = plugin->native_plugin->init(args);
             if (result != 0)
             {
+                if (!plugin->config.enabled)
+                {
+                    free_structured_args(args);
+                    degrade_disabled_plugin(driver, plugin, "native init");
+                    continue;
+                }
                 log_error("Native init function failed for plugin: %s (returned %d)",
                           plugin->config.name, result);
                 free_structured_args(args);

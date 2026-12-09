@@ -145,9 +145,9 @@ typedef struct plugin_instance_s
      * so a partial init failure can roll back only the plugins that
      * actually completed init. */
     int initialized;
-    /* An enabled plugin whose symbols failed to load (e.g. missing
-     * runtime dep). Slot kept but its *_plugin pointers are NULL;
-     * init/start/cycle skip it. Keeps the runtime out of ERROR. */
+    /* An enabled plugin whose symbols failed to load (*_plugin pointers
+     * NULL), or a disabled plugin whose init failed (pointers kept, never
+     * started). Slot kept; start/cycle skip it. */
     int degraded;
     int stop_failed;
     int detached;

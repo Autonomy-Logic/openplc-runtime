@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import IO, Final
 
+from webserver.zip_entry import EntryTooLargeError, read_entry_bounded
+
 HMI_DIR: Final[str] = "hmi"
 MANIFEST: Final[str] = "hmi/manifest.json"
 SRC_PREFIX: Final[str] = "hmi/src/"
@@ -153,10 +155,11 @@ def plan_from_zip(
     manifest: bytes | None = None
     for info, name in extracted:
         if name == MANIFEST:
-            if info.file_size > MANIFEST_MAX_BYTES:
-                raise HmiUploadError("hmi/manifest.json is too large")
-            with zipfile.ZipFile(zip_path, "r") as zf:
-                manifest = zf.read(info)
+            try:
+                with zipfile.ZipFile(zip_path, "r") as zf:
+                    manifest = read_entry_bounded(zf, info, MANIFEST_MAX_BYTES)
+            except EntryTooLargeError as e:
+                raise HmiUploadError("hmi/manifest.json is too large") from e
             break
     return classify(names, manifest)
 
