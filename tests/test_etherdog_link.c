@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/cjson/cJSON.c")
+TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/daemon_link.c")
 
 static const char *SESSION = "test_etherdog_link_session.json";
 static edl_link_t lk;

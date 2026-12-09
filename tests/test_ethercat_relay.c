@@ -23,6 +23,8 @@
 #include <unistd.h>
 
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/cjson/cJSON.c")
+TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/daemon_link.c")
+TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/iec_io.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/plugin_image_sizes.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/plugin_logger.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/ethercat/etherdog_link.c")

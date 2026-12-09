@@ -8,120 +8,19 @@
 
 #include "ethercat_iomap.h"
 
-#include "../plugin_image_sizes.h"
 #include "etherdog_link.h"
 
-#include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* Journal buffer-type ids for the INPUT image; must match journal_buffer_type_t. */
-#define JOURNAL_BOOL_INPUT 0
-#define JOURNAL_BYTE_INPUT 3
-#define JOURNAL_INT_INPUT 5
-#define JOURNAL_DINT_INPUT 8
-#define JOURNAL_LINT_INPUT 11
-
-/* --- IEC location parser ---------------------------------------------------------------- */
-
 int ecat_io_parse_iec_location(const char *loc_str, iec_location_t *loc)
 {
-    if (!loc_str || !loc)
-        return -1;
-
-    const char *p = loc_str;
-    if (*p != '%')
-        return -1;
-    p++;
-
-    switch (toupper((unsigned char)*p)) {
-    case 'I': loc->direction = IEC_DIR_INPUT; break;
-    case 'Q': loc->direction = IEC_DIR_OUTPUT; break;
-    default: return -1;
-    }
-    p++;
-
-    switch (toupper((unsigned char)*p)) {
-    case 'X': loc->size = IEC_SIZE_BIT; break;
-    case 'B': loc->size = IEC_SIZE_BYTE; break;
-    case 'W': loc->size = IEC_SIZE_WORD; break;
-    case 'D': loc->size = IEC_SIZE_DWORD; break;
-    case 'L': loc->size = IEC_SIZE_LWORD; break;
-    default: return -1;
-    }
-    p++;
-
-    if (!isdigit((unsigned char)*p))
-        return -1;
-    char *endptr = NULL;
-    errno = 0;
-    long byte_val = strtol(p, &endptr, 10);
-    if (endptr == p || errno == ERANGE || byte_val < 0 || byte_val > ECAT_IOMAP_MAX_BYTE_INDEX)
-        return -1;
-    loc->byte_index = (int)byte_val;
-    p = endptr;
-
-    loc->bit_index = -1;
-    if (*p == '.') {
-        p++;
-        if (!isdigit((unsigned char)*p))
-            return -1;
-        long bit_val = strtol(p, &endptr, 10);
-        if (endptr == p || bit_val < 0 || bit_val > 7)
-            return -1;
-        if (loc->size != IEC_SIZE_BIT)
-            return -1;
-        loc->bit_index = (int)bit_val;
-        p = endptr;
-    } else if (loc->size == IEC_SIZE_BIT) {
-        loc->bit_index = 0;
-    }
-
-    return *p == '\0' ? 0 : -1;
-}
-
-static int iec_size_bits(iec_size_t size)
-{
-    switch (size) {
-    case IEC_SIZE_BIT: return 1;
-    case IEC_SIZE_BYTE: return 8;
-    case IEC_SIZE_WORD: return 16;
-    case IEC_SIZE_DWORD: return 32;
-    case IEC_SIZE_LWORD: return 64;
-    }
-    return 0;
+    return iec_io_parse_location(loc_str, loc);
 }
 
 /* --- mapping file ------------------------------------------------------------------------ */
-
-static char *read_file(const char *path, char *err, size_t err_size)
-{
-    FILE *fp = fopen(path, "rb");
-    if (fp == NULL) {
-        snprintf(err, err_size, "cannot open %s: %s", path, strerror(errno));
-        return NULL;
-    }
-    fseek(fp, 0, SEEK_END);
-    long size = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    if (size < 0 || size > 16 * 1024 * 1024) {
-        fclose(fp);
-        snprintf(err, err_size, "%s: unreadable or too large", path);
-        return NULL;
-    }
-    char *text = malloc((size_t)size + 1);
-    if (text == NULL) {
-        fclose(fp);
-        snprintf(err, err_size, "out of memory");
-        return NULL;
-    }
-    size_t n = fread(text, 1, (size_t)size, fp);
-    fclose(fp);
-    text[n] = '\0';
-    return text;
-}
 
 static int parse_hex16(const cJSON *item, uint16_t *out)
 {
@@ -139,12 +38,6 @@ static int parse_hex16(const cJSON *item, uint16_t *out)
         return -1;
     *out = (uint16_t)v;
     return 0;
-}
-
-static bool same_location(const iec_location_t *a, const iec_location_t *b)
-{
-    return a->direction == b->direction && a->size == b->size && a->byte_index == b->byte_index &&
-           a->bit_index == b->bit_index;
 }
 
 /* An entry may not repeat a key of its master, nor a location used anywhere in the mapping. */
@@ -167,7 +60,7 @@ static int check_duplicates(const ecat_iomap_t *map, const ecat_iomap_master_t *
         const ecat_iomap_master_t *om = &map->masters[mi];
         for (int k = 0; k < om->entry_count; k++) {
             const ecat_iomap_entry_t *o = &om->entries[k];
-            if (same_location(&o->loc, &me->loc)) {
+            if (iec_io_same_location(&o->loc, &me->loc)) {
                 snprintf(err, err_size,
                          "%s: %s is mapped twice: master '%s' slave %d 0x%04X:%u and master '%s' "
                          "slave %d 0x%04X:%u",
@@ -190,7 +83,7 @@ void ecat_iomap_free(ecat_iomap_t *map)
 int ecat_iomap_load(const char *path, ecat_iomap_t *map, char *err, size_t err_size)
 {
     ecat_iomap_free(map);
-    char *text = read_file(path, err, err_size);
+    char *text = iec_io_read_file(path, err, err_size);
     if (text == NULL)
         return -1;
 
@@ -262,7 +155,7 @@ int ecat_iomap_load(const char *path, ecat_iomap_t *map, char *err, size_t err_s
             me->slave = slave->valueint;
             me->subindex = (uint8_t)sub->valueint;
             snprintf(me->iec_location, sizeof(me->iec_location), "%s", loc->valuestring);
-            if (ecat_io_parse_iec_location(me->iec_location, &me->loc) != 0) {
+            if (iec_io_parse_location(me->iec_location, &me->loc) != 0) {
                 snprintf(err, err_size, "%s: invalid IEC location '%s' (slave %d, 0x%04X:%u)",
                          path, me->iec_location, me->slave, me->index, me->subindex);
                 goto done;
@@ -282,62 +175,6 @@ done:
 }
 
 /* --- binding ------------------------------------------------------------------------------ */
-
-/* (direction, size) -> the image table that stores it.
- *
- * EtherCAT only ever emits %I and %Q, so there is no memory case. Spelled out
- * rather than computed: the two enums are in unrelated orders and a cast
- * between them lands writes inside another table's bounds. */
-static image_table_id_t ecat_table_for(iec_dir_t dir, iec_size_t size)
-{
-    const int in = (dir == IEC_DIR_INPUT);
-    switch (size) {
-    case IEC_SIZE_BIT: return in ? IMAGE_TABLE_BOOL_INPUT : IMAGE_TABLE_BOOL_OUTPUT;
-    case IEC_SIZE_BYTE: return in ? IMAGE_TABLE_BYTE_INPUT : IMAGE_TABLE_BYTE_OUTPUT;
-    case IEC_SIZE_WORD: return in ? IMAGE_TABLE_INT_INPUT : IMAGE_TABLE_INT_OUTPUT;
-    case IEC_SIZE_DWORD: return in ? IMAGE_TABLE_DINT_INPUT : IMAGE_TABLE_DINT_OUTPUT;
-    case IEC_SIZE_LWORD: return in ? IMAGE_TABLE_LINT_INPUT : IMAGE_TABLE_LINT_OUTPUT;
-    }
-    return IMAGE_TABLE_COUNT;
-}
-
-/* How far THIS location's own table reaches.
- *
- * args->buffer_size is the smallest of the fourteen on a per-table run, so
- * bounding against it refuses every entry above the shortest table and takes
- * the whole bus down. Falls back to it only when no runtime ever delivered the
- * sizes, where it is the length every table has. */
-static uint32_t ecat_table_reach(const iec_location_t *loc, const plugin_runtime_args_t *args)
-{
-    if (!plugin_image_sizes_known())
-        return args->buffer_size > 0 ? (uint32_t)args->buffer_size : 0u;
-    return plugin_image_table_capacity(ecat_table_for(loc->direction, loc->size));
-}
-
-static void *resolve_plc_ptr(const iec_location_t *loc, plugin_runtime_args_t *args)
-{
-    int i = loc->byte_index;
-    if (loc->direction == IEC_DIR_INPUT) {
-        switch (loc->size) {
-        case IEC_SIZE_BIT:
-            return args->bool_input ? args->bool_input[i][loc->bit_index] : NULL;
-        case IEC_SIZE_BYTE: return args->byte_input ? args->byte_input[i] : NULL;
-        case IEC_SIZE_WORD: return args->int_input ? args->int_input[i] : NULL;
-        case IEC_SIZE_DWORD: return args->dint_input ? args->dint_input[i] : NULL;
-        case IEC_SIZE_LWORD: return args->lint_input ? args->lint_input[i] : NULL;
-        }
-    } else {
-        switch (loc->size) {
-        case IEC_SIZE_BIT:
-            return args->bool_output ? args->bool_output[i][loc->bit_index] : NULL;
-        case IEC_SIZE_BYTE: return args->byte_output ? args->byte_output[i] : NULL;
-        case IEC_SIZE_WORD: return args->int_output ? args->int_output[i] : NULL;
-        case IEC_SIZE_DWORD: return args->dint_output ? args->dint_output[i] : NULL;
-        case IEC_SIZE_LWORD: return args->lint_output ? args->lint_output[i] : NULL;
-        }
-    }
-    return NULL;
-}
 
 static const cJSON *find_layout_master(const cJSON *layout, const char *name)
 {
@@ -467,10 +304,10 @@ static int bind_masters(const ecat_iomap_t *map, const cJSON *layout, plugin_run
                          is_output ? "output" : "input", me->loc.direction == IEC_DIR_OUTPUT ? "%Q" : "%I");
                 return ECAT_IOMAP_CONFIG_ERROR;
             }
-            if (bit_length != iec_size_bits(me->loc.size)) {
+            if (bit_length != iec_io_size_bits(me->loc.size)) {
                 snprintf(err, err_size, "%s (slave %d, 0x%04X:%u) is %d bits wide but the location holds %d",
                          me->iec_location, me->slave, me->index, me->subindex, bit_length,
-                         iec_size_bits(me->loc.size));
+                         iec_io_size_bits(me->loc.size));
                 return ECAT_IOMAP_CONFIG_ERROR;
             }
             uint32_t region_bits = 8u * (is_output ? bm->output_bytes : bm->input_bytes);
@@ -478,7 +315,7 @@ static int bind_masters(const ecat_iomap_t *map, const cJSON *layout, plugin_run
                 snprintf(err, err_size, "%s: layout offset out of range", me->iec_location);
                 return ECAT_IOMAP_CONFIG_ERROR;
             }
-            const uint32_t reach = ecat_table_reach(&me->loc, args);
+            const uint32_t reach = iec_io_table_reach(&me->loc, args);
             if (me->loc.byte_index < 0 || (uint32_t)me->loc.byte_index >= reach) {
                 snprintf(err, err_size, "%s is outside the %u element(s) that area has",
                          me->iec_location, reach);
@@ -489,7 +326,7 @@ static int bind_masters(const ecat_iomap_t *map, const cJSON *layout, plugin_run
                 .bit_offset = (uint32_t)bit_offset,
                 .bit_length = (uint8_t)bit_length,
                 .size = me->loc.size,
-                .plc_ptr = resolve_plc_ptr(&me->loc, args),
+                .plc_ptr = iec_io_resolve_ptr(&me->loc, args),
                 .journal_index = me->loc.byte_index,
                 .journal_bit = me->loc.size == IEC_SIZE_BIT ? me->loc.bit_index : 0,
             };
@@ -522,42 +359,6 @@ int ecat_iomap_bind(const ecat_iomap_t *map, const cJSON *layout, plugin_runtime
 
 /* --- per-cycle copies ----------------------------------------------------------------------- */
 
-static uint64_t read_field(const uint8_t *payload, uint32_t bit_offset, int bits)
-{
-    if ((bit_offset & 7) == 0 && bits >= 8) {
-        uint64_t v = 0;
-        const uint8_t *p = payload + bit_offset / 8;
-        for (int i = bits / 8 - 1; i >= 0; i--)
-            v = (v << 8) | p[i];
-        return v;
-    }
-    uint64_t v = 0;
-    for (int i = 0; i < bits; i++) {
-        uint32_t b = bit_offset + (uint32_t)i;
-        if (payload[b / 8] >> (b % 8) & 1)
-            v |= (uint64_t)1 << i;
-    }
-    return v;
-}
-
-static void write_field(uint8_t *payload, uint32_t bit_offset, int bits, uint64_t v)
-{
-    if ((bit_offset & 7) == 0 && bits >= 8) {
-        uint8_t *p = payload + bit_offset / 8;
-        for (int i = 0; i < bits / 8; i++)
-            p[i] = (uint8_t)(v >> (8 * i));
-        return;
-    }
-    for (int i = 0; i < bits; i++) {
-        uint32_t b = bit_offset + (uint32_t)i;
-        uint8_t mask = (uint8_t)(1u << (b % 8));
-        if (v >> i & 1)
-            payload[b / 8] |= mask;
-        else
-            payload[b / 8] &= (uint8_t)~mask;
-    }
-}
-
 void ecat_iomap_publish_inputs(const ecat_bound_master_t *m, const uint8_t *payload, size_t len,
                                plugin_runtime_args_t *args)
 {
@@ -565,24 +366,8 @@ void ecat_iomap_publish_inputs(const ecat_bound_master_t *m, const uint8_t *payl
         return;
     for (int i = 0; i < m->input_count; i++) {
         const ecat_xfer_t *x = &m->inputs[i];
-        uint64_t v = read_field(payload, x->bit_offset, x->bit_length);
-        switch (x->size) {
-        case IEC_SIZE_BIT:
-            args->journal_write_bool(JOURNAL_BOOL_INPUT, x->journal_index, x->journal_bit, (int)v);
-            break;
-        case IEC_SIZE_BYTE:
-            args->journal_write_byte(JOURNAL_BYTE_INPUT, x->journal_index, (uint8_t)v);
-            break;
-        case IEC_SIZE_WORD:
-            args->journal_write_int(JOURNAL_INT_INPUT, x->journal_index, (uint16_t)v);
-            break;
-        case IEC_SIZE_DWORD:
-            args->journal_write_dint(JOURNAL_DINT_INPUT, x->journal_index, (uint32_t)v);
-            break;
-        case IEC_SIZE_LWORD:
-            args->journal_write_lint(JOURNAL_LINT_INPUT, x->journal_index, v);
-            break;
-        }
+        uint64_t v = iec_io_read_field(payload, x->bit_offset, x->bit_length);
+        iec_io_journal_input(args, x->size, x->journal_index, x->journal_bit, v);
     }
 }
 
@@ -595,14 +380,7 @@ void ecat_iomap_collect_outputs(const ecat_bound_master_t *m, uint8_t *payload, 
         return;
     for (int i = 0; i < m->output_count; i++) {
         const ecat_xfer_t *x = &m->outputs[i];
-        uint64_t v = 0;
-        switch (x->size) {
-        case IEC_SIZE_BIT: v = *(const uint8_t *)x->plc_ptr ? 1 : 0; break;
-        case IEC_SIZE_BYTE: v = *(const uint8_t *)x->plc_ptr; break;
-        case IEC_SIZE_WORD: v = *(const uint16_t *)x->plc_ptr; break;
-        case IEC_SIZE_DWORD: v = *(const uint32_t *)x->plc_ptr; break;
-        case IEC_SIZE_LWORD: v = *(const uint64_t *)x->plc_ptr; break;
-        }
-        write_field(payload, x->bit_offset, x->bit_length, v);
+        uint64_t v = iec_io_load_output(x->size, x->plc_ptr);
+        iec_io_write_field(payload, x->bit_offset, x->bit_length, v);
     }
 }
