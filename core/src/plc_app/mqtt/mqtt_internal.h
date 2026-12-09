@@ -322,9 +322,13 @@ void mqtt_subs_on_unsuback(mqtt_connection *c, const char *filter, size_t filter
 void mqtt_subs_deliver(mqtt_connection *c, const char *topic, size_t topic_len,
                        const uint8_t *payload, size_t payload_len);
 
-/** Refuses a message whose payload is over the profile maximum: TOO_LONG on every matching
- * subscription. */
+/** Refuses a message whose topic or payload is over the profile maximum: TOO_LONG on every
+ * matching subscription. */
 void mqtt_subs_refuse_too_long(mqtt_connection *c, const char *topic, size_t topic_len);
+
+/** Refuses a message whose topic is too long to buffer and is dropped unread: TOO_LONG on every
+ * active subscription whose filter has a wildcard. */
+void mqtt_subs_refuse_unread_topic(mqtt_connection *c);
 
 /** Ends the subscribes awaiting a SUBACK for more than the acknowledgement timeout with
  * ACK_TIMEOUT. */

@@ -557,7 +557,9 @@ typedef enum packet_result
 /**
  * Handles a PUBLISH from the broker, whole or, when larger than the incoming
  * buffer, from its first bytes. Bounds are checked before coreMQTT reads the
- * topic and packet identifier; the payload of a larger packet is dropped unread.
+ * topic and packet identifier; the payload of a larger packet is dropped unread,
+ * and so is a topic too long to buffer. A topic or payload over the profile
+ * maximum is refused with TOO_LONG, never stored.
  *
  * @param buffered Bytes after the fixed header in the buffer, at most the remaining length.
  * @param consumed Receives the bytes to drop from the buffer on DONE and PARTIAL.
@@ -591,6 +593,7 @@ static packet_result handle_publish(mqtt_connection *c, MQTTPacketInfo_t *pkt, s
             c->in_skip      = topic_len;
             c->in_skip_id   = qos == 1u;
             c->in_skip_tail = remaining - head;
+            mqtt_subs_refuse_unread_topic(c);
             return PACKET_PARTIAL;
         }
         if (buffered < head)
@@ -604,14 +607,11 @@ static packet_result handle_publish(mqtt_connection *c, MQTTPacketInfo_t *pkt, s
         return PACKET_VIOLATION;
     if (!mqtt_topic_name_valid(info.pTopicName, info.topicNameLength))
         return PACKET_VIOLATION;
-    if (info.topicNameLength <= MQTT_MAX_STRING_BYTES)
-    {
-        if (info.payloadLength > MQTT_MAX_PAYLOAD_BYTES)
-            mqtt_subs_refuse_too_long(c, info.pTopicName, info.topicNameLength);
-        else
-            mqtt_subs_deliver(c, info.pTopicName, info.topicNameLength,
-                              (const uint8_t *)info.pPayload, info.payloadLength);
-    }
+    if (info.topicNameLength > MQTT_MAX_STRING_BYTES || info.payloadLength > MQTT_MAX_PAYLOAD_BYTES)
+        mqtt_subs_refuse_too_long(c, info.pTopicName, info.topicNameLength);
+    else
+        mqtt_subs_deliver(c, info.pTopicName, info.topicNameLength, (const uint8_t *)info.pPayload,
+                          info.payloadLength);
     if (qos == 1u)
         queue_puback(c, packet_id);
     *consumed = pkt->headerLength + buffered;

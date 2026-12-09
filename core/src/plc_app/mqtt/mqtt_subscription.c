@@ -158,6 +158,16 @@ void mqtt_subs_refuse_too_long(mqtt_connection *c, const char *topic, size_t top
     }
 }
 
+void mqtt_subs_refuse_unread_topic(mqtt_connection *c)
+{
+    for (size_t i = 0; i < MQTT_SUBS_PER_CONNECTION; ++i)
+    {
+        mqtt_subscription *s = &c->subs[i];
+        if (sub_state(s) == MQTT_SUB_ACTIVE && mqtt_topic_has_wildcard(s->filter, s->filter_len))
+            atomic_store_explicit(&s->last_error, OPENPLC_MQTT_ERR_TOO_LONG, memory_order_relaxed);
+    }
+}
+
 void mqtt_subs_settle(mqtt_connection *c, uint64_t now)
 {
     for (size_t i = 0; i < MQTT_SUBS_PER_CONNECTION; ++i)

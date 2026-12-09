@@ -17,6 +17,15 @@
 bool mqtt_topic_name_valid(const char *topic, size_t len);
 
 /**
+ * Tells whether a topic name or filter holds a wildcard, `+` or `#`.
+ *
+ * @param text Topic name or filter, `len` bytes with no terminator assumed.
+ * @param len Length in bytes.
+ * @return true when a wildcard is present.
+ */
+bool mqtt_topic_has_wildcard(const char *text, size_t len);
+
+/**
  * Checks an MQTT 3.1.1 topic filter: at least one byte, no NUL, `+` alone in
  * its level and `#` alone in the last level.
  *

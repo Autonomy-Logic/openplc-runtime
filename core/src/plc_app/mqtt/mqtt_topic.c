@@ -5,16 +5,16 @@
 
 #include <string.h>
 
+bool mqtt_topic_has_wildcard(const char *text, size_t len)
+{
+    return memchr(text, '+', len) != NULL || memchr(text, '#', len) != NULL;
+}
+
 bool mqtt_topic_name_valid(const char *topic, size_t len)
 {
     if (topic == NULL || len == 0)
         return false;
-    for (size_t i = 0; i < len; ++i)
-    {
-        if (topic[i] == '+' || topic[i] == '#' || topic[i] == '\0')
-            return false;
-    }
-    return true;
+    return memchr(topic, '\0', len) == NULL && !mqtt_topic_has_wildcard(topic, len);
 }
 
 bool mqtt_topic_filter_valid(const char *filter, size_t len)

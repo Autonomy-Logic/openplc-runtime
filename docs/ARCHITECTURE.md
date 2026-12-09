@@ -301,10 +301,13 @@ Protocol-neutral parts the MQTT client runs on:
 - Receiving: a PUBLISH is delivered, with its actual topic, to every active subscription whose filter
   matches it (`mqtt_topic.c`); a topic no active subscription matches reaches no queue. Each
   subscription queues up to 16 messages; a message reaching a full queue is refused, counted in
-  `LOST_COUNT` and reported as `QUEUE_OVERFLOW`. A payload over 1,024 bytes is reported as `TOO_LONG`
-  on the matching subscriptions and never stored, cut or not; a topic over 254 bytes reaches no queue.
-  Both keep the connection open, and a larger packet is dropped as it streams in rather than
-  buffered. Every QoS 1 PUBLISH gets its PUBACK, the refused ones included; when the outgoing buffer
+  `LOST_COUNT` and reported as `QUEUE_OVERFLOW`. A payload over 1,024 bytes or a topic over 254 bytes
+  is reported as `TOO_LONG` and never stored, cut or not: on the subscriptions whose filter matches
+  the topic when the topic fits the 2,048-byte incoming buffer (`MQTT_IN_BUFFER_BYTES`); otherwise
+  the topic is dropped unread and every active subscription of the connection whose filter has a
+  wildcard (`+` or `#`) reports it, since only such a filter can match a topic over 254 bytes. A
+  subscription without a wildcard never gets it. Both keep the connection open, and a larger packet is
+  dropped as it streams in rather than buffered. Every QoS 1 PUBLISH gets its PUBACK, the refused ones included; when the outgoing buffer
   has no room for it, the service stops reading that connection until it has.
 - Protocol violations close the connection with 16: the broker ending its side of the stream inside a
   packet (a remaining length longer than the bytes that follow), a topic length past the end of the
