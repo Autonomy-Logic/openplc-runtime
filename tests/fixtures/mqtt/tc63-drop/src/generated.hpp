@@ -60,6 +60,8 @@ namespace strucpp {
 // Library: MQTT
 class MQTT_CLIENT;
 class MQTT_PUBLISH;
+class MQTT_SUBSCRIBE;
+class MQTT_UNSUBSCRIBE;
 class MQTT_CLIENT {
 public:
     // Inputs
@@ -116,6 +118,7 @@ public:
     IEC_DINT ERROR_ID;
     // Local variables
     IEC_BOOL EXECUTE_PREV;
+    IEC_USINT JOB_SLOT;
     IEC_UINT JOB;
 
     // Implicit IEC 61131-3 ENO pin (mirrors EN)
@@ -128,6 +131,69 @@ public:
     void operator()();
 
     virtual ~MQTT_PUBLISH() = default;
+};
+
+class MQTT_SUBSCRIBE {
+public:
+    // In-Out
+    MQTT_CLIENT CLIENT;
+    // Inputs
+    IEC_BOOL EXECUTE;
+    IECStringVar<254> TOPIC_FILTER;
+    IEC_USINT QOS;
+    // Outputs
+    IEC_BOOL SUBSCRIBED;
+    IEC_BOOL RECEIVED;
+    IECStringVar<254> TOPIC;
+    IECStringVar<1024> PAYLOAD;
+    IEC_UDINT LOST_COUNT;
+    IEC_BOOL ERROR;
+    IEC_DINT ERROR_ID;
+    // Local variables
+    IEC_BOOL EXECUTE_PREV;
+    IEC_BOOL ACTIVE;
+    IEC_USINT SUB_SLOT;
+    IEC_USINT SUB;
+
+    // Implicit IEC 61131-3 ENO pin (mirrors EN)
+    IEC_BOOL ENO = true;
+
+    // Constructor
+    MQTT_SUBSCRIBE();
+
+    // Execute function block
+    void operator()();
+
+    virtual ~MQTT_SUBSCRIBE() = default;
+};
+
+class MQTT_UNSUBSCRIBE {
+public:
+    // In-Out
+    MQTT_CLIENT CLIENT;
+    // Inputs
+    IEC_BOOL EXECUTE;
+    IECStringVar<254> TOPIC_FILTER;
+    // Outputs
+    IEC_BOOL DONE;
+    IEC_BOOL BUSY;
+    IEC_BOOL ERROR;
+    IEC_DINT ERROR_ID;
+    // Local variables
+    IEC_BOOL EXECUTE_PREV;
+    IEC_USINT JOB_SLOT;
+    IEC_UINT JOB;
+
+    // Implicit IEC 61131-3 ENO pin (mirrors EN)
+    IEC_BOOL ENO = true;
+
+    // Constructor
+    MQTT_UNSUBSCRIBE();
+
+    // Execute function block
+    void operator()();
+
+    virtual ~MQTT_UNSUBSCRIBE() = default;
 };
 
 
@@ -144,6 +210,10 @@ public:
     MQTT_CLIENT CLIENT2;
     MQTT_PUBLISH PUB;
     MQTT_PUBLISH REP;
+    MQTT_SUBSCRIBE SUB;
+    MQTT_UNSUBSCRIBE UNSUB;
+    IEC_BOOL SUB_GO;
+    IEC_DINT LOST_REPORT_AT;
     IEC_DINT SCANS;
     IEC_BOOL ENABLE1;
     IEC_BOOL SEND;

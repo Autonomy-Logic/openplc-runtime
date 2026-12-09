@@ -6,7 +6,7 @@
 namespace strucpp {
 
 Program_MAIN::Program_MAIN()
-    : SCANS(0), ENABLE1(true), SEND(false), PAYLOAD(""), STEP(0), P1_CODE(-1), TC55_AT(0), SAW_BUSY(0), SAW_DONE(0), CONNECTED_AT(0), WAS_CONNECTED(false), LOST(0), LOST_CODE(0), REPORT(false), REPORT_AT(0), REPORT_TEXT(""), REPORTED_LOGIN(false)
+    : SUB_GO(false), LOST_REPORT_AT(0), SCANS(0), ENABLE1(true), SEND(false), PAYLOAD(""), STEP(0), P1_CODE(-1), TC55_AT(0), SAW_BUSY(0), SAW_DONE(0), CONNECTED_AT(0), WAS_CONNECTED(false), LOST(0), LOST_CODE(0), REPORT(false), REPORT_AT(0), REPORT_TEXT(""), REPORTED_LOGIN(false)
 {
 }
 
@@ -80,6 +80,22 @@ void Program_MAIN::run() {
     PUB();
     PUB.ENO = true;
     CLIENT = PUB.CLIENT;
+    if (iec_bool_and((iec_bool_or(iec_bool_or(3 == 5, 3 == 6), 3 == 7)), CLIENT.CONNECTED)) {
+        SUB_GO = true;
+    }
+    SUB.CLIENT = CLIENT;
+    SUB.EXECUTE = SUB_GO;
+    SUB.TOPIC_FILTER = "plant/+/cmd";
+    SUB.QOS = 1;
+    SUB();
+    SUB.ENO = true;
+    CLIENT = SUB.CLIENT;
+    UNSUB.CLIENT = CLIENT;
+    UNSUB.EXECUTE = false;
+    UNSUB.TOPIC_FILTER = "plant/+/cmd";
+    UNSUB();
+    UNSUB.ENO = true;
+    CLIENT = UNSUB.CLIENT;
     if (3 == 1) {
         if (iec_bool_and(STEP == 1, (iec_bool_or(PUB.ERROR, PUB.DONE)))) {
             P1_CODE = PUB.ERROR_ID;
@@ -118,6 +134,23 @@ void Program_MAIN::run() {
             REPORT_TEXT = CONCAT(IECString<254>(static_cast<IEC_STRING>("err=")), TO_STRING(CLIENT.ERROR_ID));
             REPORT = true;
         }
+    } else if (iec_bool_and(3 == 6, !REPORT)) {
+        if (SUB.RECEIVED) {
+            REPORT_TEXT = CONCAT(IECString<254>(static_cast<IEC_STRING>("rx=")), SUB.TOPIC);
+            REPORT_TEXT = CONCAT(REPORT_TEXT, IECString<254>(static_cast<IEC_STRING>("=")));
+            REPORT_TEXT = CONCAT(REPORT_TEXT, SUB.PAYLOAD);
+            REPORT = true;
+        } else if (iec_bool_and(REPORT_AT > 0, SCANS >= REPORT_AT)) {
+            REPORT_TEXT = CONCAT(IECString<254>(static_cast<IEC_STRING>("lost=")), TO_STRING(LOST));
+            REPORT_TEXT = CONCAT(REPORT_TEXT, IECString<254>(static_cast<IEC_STRING>(";lostcode=")));
+            REPORT_TEXT = CONCAT(REPORT_TEXT, TO_STRING(LOST_CODE));
+            REPORT = true;
+            REPORT_AT = 0;
+        }
+    } else if (iec_bool_and(iec_bool_and(iec_bool_and(3 == 7, !REPORT), SUB.SUBSCRIBED), SCANS >= LOST_REPORT_AT)) {
+        REPORT_TEXT = CONCAT(IECString<254>(static_cast<IEC_STRING>("lostcount=")), TO_STRING(TO_DINT(SUB.LOST_COUNT)));
+        REPORT = true;
+        LOST_REPORT_AT = SCANS + 100;
     }
     REP.CLIENT = CLIENT;
     REP.EXECUTE = REPORT;

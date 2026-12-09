@@ -67,8 +67,10 @@ void MQTT_PUBLISH::operator()() {
         ERROR_ID = 0;
     }
     if (iec_bool_and(iec_bool_and(EXECUTE, !EXECUTE_PREV), !BUSY)) {
-        uint16_t job = 0;
-              openplc_mqtt_err err = openplc_mqtt_publish_start(CLIENT.SLOT.get(), TOPIC.c_str(), TOPIC.length(), (const uint8_t *)PAYLOAD.c_str(), PAYLOAD.length(), QOS.get(), RETAIN_FLAG.get(), &job);
+        uint8_t slot = CLIENT.SLOT.get();
+              uint16_t job = 0;
+              openplc_mqtt_err err = openplc_mqtt_publish_start(slot, TOPIC.c_str(), TOPIC.length(), (const uint8_t *)PAYLOAD.c_str(), PAYLOAD.length(), QOS.get(), RETAIN_FLAG.get(), &job);
+              JOB_SLOT = slot;
               JOB = job;
               DONE = false;
               BUSY = err == OPENPLC_MQTT_ERR_OK;
@@ -76,7 +78,86 @@ void MQTT_PUBLISH::operator()() {
               ERROR_ID = (int32_t)err;
     } else if (BUSY) {
         openplc_mqtt_job_status status = {};
-              openplc_mqtt_err err = openplc_mqtt_job_poll(CLIENT.SLOT.get(), JOB.get(), &status);
+              openplc_mqtt_err err = openplc_mqtt_job_poll(JOB_SLOT.get(), JOB.get(), &status);
+              bool failed = err != OPENPLC_MQTT_ERR_OK || status.error;
+              DONE = !failed && status.done;
+              BUSY = !failed && !status.done && status.busy;
+              ERROR = failed;
+              ERROR_ID = (int32_t)(err != OPENPLC_MQTT_ERR_OK ? err : status.error_code);
+    }
+    EXECUTE_PREV = EXECUTE;
+}
+
+MQTT_SUBSCRIBE::MQTT_SUBSCRIBE()
+    : QOS(0)
+{
+    // Initialize variables
+}
+
+void MQTT_SUBSCRIBE::operator()() {
+    RECEIVED = false;
+    if (iec_bool_and(EXECUTE, !EXECUTE_PREV)) {
+        uint8_t slot = CLIENT.SLOT.get();
+              uint8_t sub = 0;
+              openplc_mqtt_err err = openplc_mqtt_subscribe_start(slot, TOPIC_FILTER.c_str(), TOPIC_FILTER.length(), QOS.get(), &sub);
+              SUB_SLOT = slot;
+              SUB = sub;
+              ACTIVE = err == OPENPLC_MQTT_ERR_OK;
+              SUBSCRIBED = false;
+              LOST_COUNT = 0;
+              ERROR = err != OPENPLC_MQTT_ERR_OK;
+              ERROR_ID = (int32_t)err;
+    } else if (ACTIVE) {
+        uint8_t slot = SUB_SLOT.get();
+              openplc_mqtt_subscription_status status = {};
+              openplc_mqtt_err err = openplc_mqtt_subscription_poll(slot, SUB.get(), &status);
+              SUBSCRIBED = status.subscribed;
+              LOST_COUNT = status.lost_count;
+              ERROR = err != OPENPLC_MQTT_ERR_OK;
+              ERROR_ID = (int32_t)err;
+              if (status.subscribed) {
+                char topic[254];
+                char payload[1024];
+                size_t topic_len = 0;
+                size_t payload_len = 0;
+                int popped = openplc_mqtt_receive_pop(slot, SUB.get(), topic, sizeof topic, &topic_len, (uint8_t *)payload,
+                                                      sizeof payload, &payload_len);
+                if (popped == 1) {
+                  RECEIVED = true;
+                  TOPIC = IECString<254>(topic, topic_len);
+                  PAYLOAD = IECString<1024>(payload, payload_len);
+                } else if (popped < 0) {
+                  ERROR = true;
+                  ERROR_ID = (int32_t)-popped;
+                }
+              }
+    }
+    EXECUTE_PREV = EXECUTE;
+}
+
+MQTT_UNSUBSCRIBE::MQTT_UNSUBSCRIBE() {
+    // Initialize variables
+}
+
+void MQTT_UNSUBSCRIBE::operator()() {
+    if (iec_bool_and(!EXECUTE, !BUSY)) {
+        DONE = false;
+        ERROR = false;
+        ERROR_ID = 0;
+    }
+    if (iec_bool_and(iec_bool_and(EXECUTE, !EXECUTE_PREV), !BUSY)) {
+        uint8_t slot = CLIENT.SLOT.get();
+              uint16_t job = 0;
+              openplc_mqtt_err err = openplc_mqtt_unsubscribe_start(slot, TOPIC_FILTER.c_str(), TOPIC_FILTER.length(), &job);
+              JOB_SLOT = slot;
+              JOB = job;
+              DONE = false;
+              BUSY = err == OPENPLC_MQTT_ERR_OK;
+              ERROR = err != OPENPLC_MQTT_ERR_OK;
+              ERROR_ID = (int32_t)err;
+    } else if (BUSY) {
+        openplc_mqtt_job_status status = {};
+              openplc_mqtt_err err = openplc_mqtt_job_poll(JOB_SLOT.get(), JOB.get(), &status);
               bool failed = err != OPENPLC_MQTT_ERR_OK || status.error;
               DONE = !failed && status.done;
               BUSY = !failed && !status.done && status.busy;

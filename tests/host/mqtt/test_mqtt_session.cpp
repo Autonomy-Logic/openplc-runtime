@@ -3,40 +3,19 @@
 
 // Host test: MQTT sessions on the network service, driven through the C1 calls
 // the blocks make (bridge bound to the service's ops table) against a scripted
-// broker on 127.0.0.1. Logging is captured here so no secret reaches it.
+// broker on 127.0.0.1. The harness captures the log, so a test can check no
+// secret reaches it.
 // Needs OPENPLC_MQTT_TEST_HOOKS for mqtt_service_test_hold_slot.
 
-#include "fake_broker.h"
-#include "include/openplc_mqtt.h"
-#include "include/openplc_mqtt_bind.h"
-#include "mqtt/mqtt_service.h"
-#include "utils/log.h"
+#include "mqtt_harness.h"
 
 #include <algorithm>
 #include <chrono>
-#include <cstdarg>
 #include <cstdio>
 #include <functional>
-#include <mutex>
 #include <set>
 #include <string>
-#include <thread>
 #include <vector>
-
-static int g_failures = 0;
-
-#define CHECK(cond, what)                                                                          \
-    do                                                                                             \
-    {                                                                                              \
-        if (!(cond))                                                                               \
-        {                                                                                          \
-            std::printf("  FAIL  %s\n", what);                                                     \
-            g_failures++;                                                                          \
-        }                                                                                          \
-    } while (0)
-
-/** Bound on any wait for the service to act; well under the 10 s acknowledgement timeout. */
-static const int SERVICE_DEADLINE_MS = 5000;
 
 /** Bound on the wait for a client to connect again after the broker dropped it: the 1 s retry plus margin. */
 static const int RECONNECT_DEADLINE_MS = 5000;
@@ -45,140 +24,6 @@ static const int RECONNECT_DEADLINE_MS = 5000;
 static const auto HELD_CALL_BOUND = std::chrono::milliseconds(5);
 
 static const char *const PASSWORD = "Mq-pass-184";
-
-/* ---- captured log ------------------------------------------------------- */
-
-static std::mutex g_log_mu;
-static std::vector<std::string> g_log;
-
-static void capture(const char *fmt, va_list ap)
-{
-    char line[1024];
-    std::vsnprintf(line, sizeof line, fmt, ap);
-    std::lock_guard<std::mutex> g(g_log_mu);
-    g_log.emplace_back(line);
-}
-
-extern "C" int log_init(char *)
-{
-    return 0;
-}
-
-extern "C" void log_set_level(LogLevel)
-{
-}
-
-extern "C" void log_info(const char *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    capture(fmt, ap);
-    va_end(ap);
-}
-
-extern "C" void log_debug(const char *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    capture(fmt, ap);
-    va_end(ap);
-}
-
-extern "C" void log_warn(const char *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    capture(fmt, ap);
-    va_end(ap);
-}
-
-extern "C" void log_error(const char *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    capture(fmt, ap);
-    va_end(ap);
-}
-
-extern "C" void log_emergency(const char *msg)
-{
-    std::lock_guard<std::mutex> g(g_log_mu);
-    g_log.emplace_back(msg);
-}
-
-static std::vector<std::string> log_lines()
-{
-    std::lock_guard<std::mutex> g(g_log_mu);
-    return g_log;
-}
-
-static void clear_log()
-{
-    std::lock_guard<std::mutex> g(g_log_mu);
-    g_log.clear();
-}
-
-/* ---- the block side: one MQTT_CLIENT and its scans ---------------------- */
-
-/** One MQTT_CLIENT instance as a program holds it: its inputs, its slot and its last status. */
-struct BlockClient
-{
-    explicit BlockClient(uint16_t port) : port(port) {}
-
-    std::string broker = "127.0.0.1";
-    uint16_t port;
-    std::string client_id = "line1-plc";
-    std::string username;
-    std::string password;
-    bool enable = true;
-    uint8_t slot = 0;
-    openplc_mqtt_client_status status{};
-
-    void scan()
-    {
-        openplc_mqtt_client_config cfg{};
-        cfg.broker = broker.data();
-        cfg.broker_len = broker.size();
-        cfg.port = port;
-        cfg.client_id = client_id.empty() ? nullptr : client_id.data();
-        cfg.client_id_len = client_id.size();
-        cfg.username = username.empty() ? nullptr : username.data();
-        cfg.username_len = username.size();
-        cfg.password = password.empty() ? nullptr : password.data();
-        cfg.password_len = password.size();
-        cfg.tls = false;
-        cfg.keep_alive_ms = 30000;
-        cfg.connect_timeout_ms = 10000;
-        openplc_mqtt_client_poll(&slot, &cfg, enable, &status);
-    }
-};
-
-/** Runs 1 ms scans of every client until `done` holds or `deadline_ms` passes; true when it held. */
-static bool scan_until(std::vector<BlockClient *> clients, const std::function<bool()> &done, int deadline_ms)
-{
-    auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(deadline_ms);
-    while (std::chrono::steady_clock::now() < end)
-    {
-        for (BlockClient *c : clients)
-            c->scan();
-        if (done())
-            return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return done();
-}
-
-/** Disables a client and scans until its slot is released, so the next case starts with every slot free. */
-static void release(BlockClient &c)
-{
-    c.enable = false;
-    scan_until({&c}, [&] { return c.slot == 0; }, SERVICE_DEADLINE_MS);
-}
-
-static bool connect(BlockClient &c)
-{
-    return scan_until({&c}, [&] { return c.status.connected; }, SERVICE_DEADLINE_MS);
-}
 
 static openplc_mqtt_err publish(const BlockClient &c, const std::string &topic, const std::string &payload,
                                 uint8_t qos, uint16_t *job)
@@ -537,38 +382,23 @@ static void held_slot_never_blocks_a_block_call()
 
 int main()
 {
-    if (mqtt_service_start() != 0)
-    {
-        std::printf("  FAIL  the network service did not start\n");
-        return 1;
-    }
-    if (openplc_mqtt_bind(mqtt_service_ops(), OPENPLC_MQTT_API_VERSION) != 0)
-    {
-        std::printf("  FAIL  the bridge refused the service's ops table\n");
-        mqtt_service_stop();
-        return 1;
-    }
-
-    publish_arrives_once_unchanged();
-    publish_while_not_connected_is_never_sent();
-    in_flight_publish_ends_connection_lost(LossCause::BrokerDrops);
-    in_flight_publish_ends_connection_lost(LossCause::ProgramDisables);
-    disable_sends_disconnect();
-    connack_refusal_maps_to_code(1, OPENPLC_MQTT_ERR_CONNECT_REFUSED);
-    connack_refusal_maps_to_code(4, OPENPLC_MQTT_ERR_AUTH_REFUSED);
-    connack_refusal_maps_to_code(5, OPENPLC_MQTT_ERR_AUTH_REFUSED);
-    connect_carries_given_credentials(false);
-    connect_carries_given_credentials(true);
-    password_never_logged(LoginOutcome::Accepted);
-    password_never_logged(LoginOutcome::Refused);
-    password_never_logged(LoginOutcome::LostAndRetried);
-    empty_client_id_is_generated();
-    held_slot_never_blocks_a_block_call();
-
-    openplc_mqtt_bind(nullptr, OPENPLC_MQTT_API_VERSION);
-    mqtt_service_stop();
-
-    if (g_failures == 0)
-        std::printf("all cases passed\n");
-    return g_failures == 0 ? 0 : 1;
+    return run_cases(
+        []
+        {
+            publish_arrives_once_unchanged();
+            publish_while_not_connected_is_never_sent();
+            in_flight_publish_ends_connection_lost(LossCause::BrokerDrops);
+            in_flight_publish_ends_connection_lost(LossCause::ProgramDisables);
+            disable_sends_disconnect();
+            connack_refusal_maps_to_code(1, OPENPLC_MQTT_ERR_CONNECT_REFUSED);
+            connack_refusal_maps_to_code(4, OPENPLC_MQTT_ERR_AUTH_REFUSED);
+            connack_refusal_maps_to_code(5, OPENPLC_MQTT_ERR_AUTH_REFUSED);
+            connect_carries_given_credentials(false);
+            connect_carries_given_credentials(true);
+            password_never_logged(LoginOutcome::Accepted);
+            password_never_logged(LoginOutcome::Refused);
+            password_never_logged(LoginOutcome::LostAndRetried);
+            empty_client_id_is_generated();
+            held_slot_never_blocks_a_block_call();
+        });
 }

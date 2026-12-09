@@ -4,6 +4,10 @@ PROGRAM main
     client2 : MQTT_CLIENT;
     pub : MQTT_PUBLISH;
     rep : MQTT_PUBLISH;
+    sub : MQTT_SUBSCRIBE;
+    unsub : MQTT_UNSUBSCRIBE;
+    sub_go : BOOL;
+    lost_report_at : DINT;
     scans : DINT;
     enable1 : BOOL := TRUE;
     send : BOOL;
@@ -77,6 +81,12 @@ PROGRAM main
 
     pub(CLIENT := client, EXECUTE := send, TOPIC := 'plant/line1/state', PAYLOAD := payload, QOS := 1);
 
+    IF (4 = 5 OR 4 = 6 OR 4 = 7) AND client.CONNECTED THEN
+      sub_go := TRUE;
+    END_IF;
+    sub(CLIENT := client, EXECUTE := sub_go, TOPIC_FILTER := 'plant/+/cmd', QOS := 1);
+    unsub(CLIENT := client, EXECUTE := FALSE, TOPIC_FILTER := 'plant/+/cmd');
+
     IF 4 = 1 THEN
       IF step = 1 AND (pub.ERROR OR pub.DONE) THEN
         p1_code := pub.ERROR_ID;
@@ -115,6 +125,23 @@ PROGRAM main
         report_text := CONCAT('err=', DINT_TO_STRING(client.ERROR_ID));
         report := TRUE;
       END_IF;
+    ELSIF 4 = 6 AND NOT report THEN
+      IF sub.RECEIVED THEN
+        report_text := CONCAT('rx=', sub.TOPIC);
+        report_text := CONCAT(report_text, '=');
+        report_text := CONCAT(report_text, sub.PAYLOAD);
+        report := TRUE;
+      ELSIF report_at > 0 AND scans >= report_at THEN
+        report_text := CONCAT('lost=', DINT_TO_STRING(lost));
+        report_text := CONCAT(report_text, ';lostcode=');
+        report_text := CONCAT(report_text, DINT_TO_STRING(lost_code));
+        report := TRUE;
+        report_at := 0;
+      END_IF;
+    ELSIF 4 = 7 AND NOT report AND sub.SUBSCRIBED AND scans >= lost_report_at THEN
+      report_text := CONCAT('lostcount=', DINT_TO_STRING(UDINT_TO_DINT(sub.LOST_COUNT)));
+      report := TRUE;
+      lost_report_at := scans + 100;
     END_IF;
 
     rep(CLIENT := client2, EXECUTE := report, TOPIC := 'plant/login/login-wrong', PAYLOAD := report_text, QOS := 1);

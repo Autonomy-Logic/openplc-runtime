@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Autonomy®
 
 // Scripted MQTT 3.1.1 broker for host tests: a TCP server on 127.0.0.1 that
-// records every packet it reads and answers CONNECT, PUBLISH and PINGREQ as the
-// test scripts it. Test tooling only; it has no tests of its own.
+// records every packet it reads and answers CONNECT, PUBLISH, SUBSCRIBE,
+// UNSUBSCRIBE and PINGREQ as the test scripts it. It can also send the client
+// any PUBLISH or raw bytes, and refuse connections while recording when each
+// attempt arrived. Test tooling only; it has no tests of its own.
 
 #ifndef MQTT_FAKE_BROKER_H
 #define MQTT_FAKE_BROKER_H
@@ -32,6 +34,10 @@ constexpr uint8_t CONNECT = 1;
 constexpr uint8_t CONNACK = 2;
 constexpr uint8_t PUBLISH = 3;
 constexpr uint8_t PUBACK = 4;
+constexpr uint8_t SUBSCRIBE = 8;
+constexpr uint8_t SUBACK = 9;
+constexpr uint8_t UNSUBSCRIBE = 10;
+constexpr uint8_t UNSUBACK = 11;
 constexpr uint8_t PINGREQ = 12;
 constexpr uint8_t PINGRESP = 13;
 constexpr uint8_t DISCONNECT = 14;
@@ -67,6 +73,52 @@ struct Publish
     uint16_t packet_id = 0;
 };
 
+/** One SUBSCRIBE packet: the connection it came on, its identifier, and each filter with its requested QoS. */
+struct Subscribe
+{
+    size_t connection = 0;
+    uint16_t packet_id = 0;
+    std::vector<std::string> filters;
+    std::vector<uint8_t> qos;
+};
+
+/** One UNSUBSCRIBE packet: the connection it came on, its identifier and its filters. */
+struct Unsubscribe
+{
+    size_t connection = 0;
+    uint16_t packet_id = 0;
+    std::vector<std::string> filters;
+};
+
+/** Encodes a PUBLISH from the broker; `qos` 0 or 1, `packet_id` used only at QoS 1. */
+inline std::vector<uint8_t> encode_publish(const std::string &topic, const std::string &payload, uint8_t qos,
+                                           uint16_t packet_id)
+{
+    std::vector<uint8_t> body;
+    body.push_back(static_cast<uint8_t>(topic.size() >> 8));
+    body.push_back(static_cast<uint8_t>(topic.size() & 0xFF));
+    body.insert(body.end(), topic.begin(), topic.end());
+    if (qos > 0)
+    {
+        body.push_back(static_cast<uint8_t>(packet_id >> 8));
+        body.push_back(static_cast<uint8_t>(packet_id & 0xFF));
+    }
+    body.insert(body.end(), payload.begin(), payload.end());
+    std::vector<uint8_t> pkt;
+    pkt.push_back(static_cast<uint8_t>(0x30 | (qos << 1)));
+    size_t remaining = body.size();
+    do
+    {
+        uint8_t byte = static_cast<uint8_t>(remaining & 0x7F);
+        remaining >>= 7;
+        if (remaining > 0)
+            byte |= 0x80;
+        pkt.push_back(byte);
+    } while (remaining > 0);
+    pkt.insert(pkt.end(), body.begin(), body.end());
+    return pkt;
+}
+
 /** Scripted broker; every accessor is safe to call from the test thread while it runs. */
 class Broker
 {
@@ -81,7 +133,7 @@ class Broker
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         addr.sin_port = 0;
         ::bind(listen_fd_, reinterpret_cast<sockaddr *>(&addr), sizeof addr);
-        ::listen(listen_fd_, 16);
+        ::listen(listen_fd_, 32);
         socklen_t len = sizeof addr;
         ::getsockname(listen_fd_, reinterpret_cast<sockaddr *>(&addr), &len);
         port_ = ntohs(addr.sin_port);
@@ -146,6 +198,48 @@ class Broker
         pending_puback_.clear();
     }
 
+    /** While on, SUBSCRIBEs get no SUBACK, ever; turning it off answers only the SUBSCRIBEs that follow. */
+    void withhold_suback(bool on)
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        withhold_suback_ = on;
+    }
+
+    /** Return code every SUBACK gives each filter from now on, such as 0x80 for a refusal; -1 grants the requested QoS. */
+    void set_suback_code(int code)
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        suback_code_ = code;
+    }
+
+    /** While on, UNSUBSCRIBEs get no UNSUBACK, ever; turning it off answers only the UNSUBSCRIBEs that follow. */
+    void withhold_unsuback(bool on)
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        withhold_unsuback_ = on;
+    }
+
+    /** While on, every new TCP connection is recorded as an attempt and closed at once, as a broker that is down. */
+    void refuse_connections(bool on)
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        refuse_ = on;
+    }
+
+    /** Clock that stamps each connection attempt; without one, attempts are stamped 0. */
+    void set_clock(std::function<uint64_t()> now_ms)
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        clock_ = std::move(now_ms);
+    }
+
+    /** The clock reading at each TCP connection attempt, served or refused, in arrival order. */
+    std::vector<uint64_t> attempt_times() const
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        return attempts_;
+    }
+
     /** Closes every open connection from the broker side, as a broker crash or a network error does. */
     void drop_connections()
     {
@@ -159,6 +253,29 @@ class Broker
             }
         }
         cv_.notify_all();
+    }
+
+    /** Sends a PUBLISH to the client on connection `index`. */
+    void publish_to(size_t index, const std::string &topic, const std::string &payload, uint8_t qos,
+                    uint16_t packet_id = 0)
+    {
+        send_raw(index, encode_publish(topic, payload, qos, packet_id));
+    }
+
+    /** Sends `bytes` unchanged to the client on connection `index`. */
+    void send_raw(size_t index, const std::vector<uint8_t> &bytes)
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        if (index < conns_.size() && conns_[index]->open)
+            write_all(conns_[index]->fd, bytes.data(), bytes.size());
+    }
+
+    /** Ends the broker's sending side of connection `index`; the client reads end of stream after what was sent. */
+    void half_close(size_t index)
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        if (index < conns_.size() && conns_[index]->open)
+            ::shutdown(conns_[index]->fd, SHUT_WR);
     }
 
     /** CONNECT packets received, in arrival order. */
@@ -175,6 +292,20 @@ class Broker
         return publishes_;
     }
 
+    /** SUBSCRIBE packets received, in arrival order. */
+    std::vector<Subscribe> subscribes() const
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        return subscribes_;
+    }
+
+    /** UNSUBSCRIBE packets received, in arrival order. */
+    std::vector<Unsubscribe> unsubscribes() const
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        return unsubscribes_;
+    }
+
     /** Every packet read on connection `index`, in arrival order. */
     std::vector<Packet> packets(size_t index) const
     {
@@ -189,7 +320,7 @@ class Broker
         return index < conns_.size() && conns_[index]->eof;
     }
 
-    /** Number of TCP connections accepted so far. */
+    /** Number of TCP connections served so far; refused attempts are not counted. */
     size_t connection_count() const
     {
         std::lock_guard<std::mutex> g(mu_);
@@ -229,6 +360,20 @@ class Broker
         write_all(fd, pkt, sizeof pkt);
     }
 
+    static void send_suback(int fd, uint16_t id, const std::vector<uint8_t> &granted)
+    {
+        std::vector<uint8_t> pkt = {0x90, static_cast<uint8_t>(2 + granted.size()), static_cast<uint8_t>(id >> 8),
+                                    static_cast<uint8_t>(id & 0xFF)};
+        pkt.insert(pkt.end(), granted.begin(), granted.end());
+        write_all(fd, pkt.data(), pkt.size());
+    }
+
+    static void send_unsuback(int fd, uint16_t id)
+    {
+        const uint8_t pkt[4] = {0xB0, 0x02, static_cast<uint8_t>(id >> 8), static_cast<uint8_t>(id & 0xFF)};
+        write_all(fd, pkt, sizeof pkt);
+    }
+
     static bool read_exact(int fd, uint8_t *buf, size_t len, const std::atomic<bool> &stop)
     {
         size_t got = 0;
@@ -259,6 +404,15 @@ class Broker
         std::string s(b.begin() + static_cast<long>(at), b.begin() + static_cast<long>(at + n));
         at += n;
         return s;
+    }
+
+    static uint16_t packet_id(const std::vector<uint8_t> &b, size_t &at)
+    {
+        if (at + 2 > b.size())
+            return 0;
+        uint16_t id = static_cast<uint16_t>((b[at] << 8) | b[at + 1]);
+        at += 2;
+        return id;
     }
 
     static Connect parse_connect(const std::vector<uint8_t> &b)
@@ -300,6 +454,14 @@ class Broker
             if (fd < 0)
                 continue;
             std::lock_guard<std::mutex> g(mu_);
+            attempts_.push_back(clock_ ? clock_() : 0);
+            if (refuse_)
+            {
+                ::shutdown(fd, SHUT_RDWR);
+                ::close(fd);
+                cv_.notify_all();
+                continue;
+            }
             auto conn = std::make_shared<Conn>();
             conn->fd = fd;
             conns_.push_back(conn);
@@ -370,11 +532,8 @@ class Broker
             p.qos = static_cast<uint8_t>((pkt.flags >> 1) & 0x03);
             size_t at = 0;
             p.topic = field(pkt.body, at);
-            if (p.qos > 0 && at + 2 <= pkt.body.size())
-            {
-                p.packet_id = static_cast<uint16_t>((pkt.body[at] << 8) | pkt.body[at + 1]);
-                at += 2;
-            }
+            if (p.qos > 0)
+                p.packet_id = packet_id(pkt.body, at);
             p.payload.assign(pkt.body.begin() + static_cast<long>(at), pkt.body.end());
             publishes_.push_back(p);
             if (p.qos == 1)
@@ -384,6 +543,35 @@ class Broker
                 else
                     send_puback(conn->fd, p.packet_id);
             }
+        }
+        else if (pkt.type == SUBSCRIBE)
+        {
+            Subscribe s;
+            s.connection = index;
+            size_t at = 0;
+            s.packet_id = packet_id(pkt.body, at);
+            while (at + 2 < pkt.body.size())
+            {
+                s.filters.push_back(field(pkt.body, at));
+                s.qos.push_back(at < pkt.body.size() ? pkt.body[at++] : 0);
+            }
+            subscribes_.push_back(s);
+            if (!withhold_suback_)
+                send_suback(conn->fd, s.packet_id,
+                            suback_code_ < 0 ? s.qos
+                                             : std::vector<uint8_t>(s.qos.size(), static_cast<uint8_t>(suback_code_)));
+        }
+        else if (pkt.type == UNSUBSCRIBE)
+        {
+            Unsubscribe u;
+            u.connection = index;
+            size_t at = 0;
+            u.packet_id = packet_id(pkt.body, at);
+            while (at + 2 <= pkt.body.size())
+                u.filters.push_back(field(pkt.body, at));
+            unsubscribes_.push_back(u);
+            if (!withhold_unsuback_)
+                send_unsuback(conn->fd, u.packet_id);
         }
         else if (pkt.type == PINGREQ)
         {
@@ -403,9 +591,17 @@ class Broker
     std::vector<std::shared_ptr<Conn>> conns_;
     std::vector<Connect> connects_;
     std::vector<Publish> publishes_;
+    std::vector<Subscribe> subscribes_;
+    std::vector<Unsubscribe> unsubscribes_;
+    std::vector<uint64_t> attempts_;
+    std::function<uint64_t()> clock_;
     uint8_t connack_code_ = 0;
     bool hold_connack_ = false;
     bool hold_puback_ = false;
+    int suback_code_ = -1;
+    bool withhold_suback_ = false;
+    bool withhold_unsuback_ = false;
+    bool refuse_ = false;
     std::vector<int> pending_connack_;
     std::vector<std::pair<int, uint16_t>> pending_puback_;
 };

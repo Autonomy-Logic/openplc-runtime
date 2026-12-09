@@ -35,6 +35,8 @@ VARIANTS = [
     "login-wrong",
     "two-clients",
     "flood",
+    "subscribe",
+    "flood-sub",
     "program-b",
 ]
 
@@ -48,6 +50,21 @@ def wait_until(predicate, limit, step=0.1):
             return value
         time.sleep(step)
     return predicate()
+
+
+def report_fields(payload):
+    """A program's report, `key=value;key=value`, as a dict."""
+    return dict(item.split("=", 1) for item in payload.decode().split(";") if "=" in item)
+
+
+def publish_external(topic, payload, qos=1):
+    """Publishes one message to `topic` as an external client on port 1884."""
+    subprocess.run(
+        ["mosquitto_pub", "-h", BROKER_HOST, "-p", str(SUB_PORT), "-q", str(qos), "-t", topic, "-m", payload],
+        check=True,
+        capture_output=True,
+        timeout=5,
+    )
 
 
 def cmd(command, timeout=20):
@@ -290,23 +307,26 @@ class Mosquitto:
 
 
 class Subscriber:
-    """mosquitto_sub on port 1884 for plant/#, each message recorded as topic and payload bytes."""
+    """mosquitto_sub on port 1884 for `topic` (plant/# by default), each message recorded as topic and payload bytes.
 
-    def __init__(self, workdir, password=None):
+    `probe_topic` must match `topic`: the constructor publishes to it until the subscriber sees it.
+    """
+
+    def __init__(self, workdir, password=None, topic="plant/#", probe_topic="plant/probe"):
         self.path = workdir / f"sub_{time.time_ns()}.txt"
         self.out = open(self.path, "w")
         argv = ["stdbuf", "-oL", "mosquitto_sub", "-h", BROKER_HOST, "-p", str(SUB_PORT), "-q", "1",
-                "-i", f"it-sub-{time.time_ns()}", "-t", "plant/#", "-F", "%t %x"]
+                "-i", f"it-sub-{time.time_ns()}", "-t", topic, "-F", "%t %x"]
         if password is not None:
             argv += ["-u", "plc01", "-P", password]
         self.proc = subprocess.Popen(argv, stdout=self.out, stderr=subprocess.STDOUT)
-        probe = ["mosquitto_pub", "-h", BROKER_HOST, "-p", str(SUB_PORT), "-q", "1", "-t", "plant/probe", "-m", "probe"]
+        probe = ["mosquitto_pub", "-h", BROKER_HOST, "-p", str(SUB_PORT), "-q", "1", "-t", probe_topic, "-m", "probe"]
         if password is not None:
             probe += ["-u", "plc01", "-P", password]
 
         def subscribed():
             subprocess.run(probe, capture_output=True, timeout=5)
-            return any(t == "plant/probe" for t, _ in self.messages())
+            return any(t == probe_topic for t, _ in self.messages())
 
         assert wait_until(subscribed, 10, step=0.3), "the test subscriber never subscribed"
 
@@ -339,6 +359,58 @@ class Subscriber:
             self.proc.terminate()
             self.proc.wait()
         self.out.close()
+
+
+def _remaining_length(n):
+    out = bytearray()
+    while True:
+        byte, n = n % 128, n // 128
+        out.append(byte | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
+
+
+class Flooder:
+    """A raw MQTT 3.1.1 client on port 1884 that publishes `payload` at QoS 0 to `topic`, `rate` messages per second for `seconds`.
+
+    It sends in batches of 10 on a fixed schedule; `sent` holds how many it sent once the thread ends.
+    """
+
+    BATCH = 10
+
+    def __init__(self, client_id, topic, payload, rate, seconds):
+        self.client_id = client_id
+        self.topic = topic
+        self.payload = payload
+        self.rate = rate
+        self.seconds = seconds
+        self.sent = 0
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def join(self, timeout):
+        self.thread.join(timeout)
+
+    def _run(self):
+        cid = self.client_id.encode()
+        body = b"\x00\x04MQTT\x04\x02\x00\x3c" + len(cid).to_bytes(2, "big") + cid
+        connect = b"\x10" + _remaining_length(len(body)) + body
+        topic = self.topic.encode()
+        body = len(topic).to_bytes(2, "big") + topic + self.payload
+        batch = (b"\x30" + _remaining_length(len(body)) + body) * self.BATCH
+        with socket.create_connection((BROKER_HOST, SUB_PORT), timeout=10) as s:
+            s.sendall(connect)
+            s.recv(4)
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < self.seconds:
+                s.sendall(batch)
+                self.sent += self.BATCH
+                delay = t0 + self.sent / self.rate - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+            s.sendall(b"\xe0\x00")
 
 
 class StallServer:

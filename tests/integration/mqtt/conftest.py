@@ -91,11 +91,11 @@ def broker(tmp_path):
 
 @pytest.fixture
 def subscriber(tmp_path):
-    """Factory: subscriber(password=None) subscribes to plant/# on port 1884; stopped after the test."""
+    """Factory: subscriber(password=None, topic="plant/#", probe_topic="plant/probe") subscribes on port 1884; stopped after the test."""
     made = []
 
-    def make(password=None):
-        s = Subscriber(tmp_path, password)
+    def make(password=None, topic="plant/#", probe_topic="plant/probe"):
+        s = Subscriber(tmp_path, password, topic, probe_topic)
         made.append(s)
         return s
 

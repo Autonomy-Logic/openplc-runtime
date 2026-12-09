@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Autonomy®
+
+// Host test: subscriptions on the network service, driven through the C1 calls
+// MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE make, against a scripted broker on
+// 127.0.0.1 that sends the client well-formed and malformed packets. Run it
+// under the sanitizers with tests/host/run.sh --sanitize.
+
+#include "mqtt_harness.h"
+
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+
+/** Receive queue depth of one subscription on Runtime v4. */
+static const int QUEUE_DEPTH = 16;
+
+/** Largest payload Runtime v4 accepts, in bytes. */
+static const size_t MAX_PAYLOAD = 1024;
+
+/** Connections and subscriptions per connection Runtime v4 holds. */
+static const int MAX_CONNECTIONS = 16;
+static const int MAX_SUBSCRIPTIONS = 16;
+
+/** Scans for `ms` of real time with nothing to wait for, so the service can act on what it was sent. */
+static void scan_for(std::vector<BlockClient *> clients, int ms)
+{
+    scan_until(clients, [] { return false; }, ms);
+}
+
+/** Pops `sub` while scanning until `count` messages arrived or the deadline passed; returns them oldest first. */
+static std::vector<Message> receive(BlockClient &c, uint8_t sub, size_t count)
+{
+    std::vector<Message> got;
+    scan_until(
+        {&c},
+        [&]
+        {
+            Message m;
+            while (got.size() < count && pop(c.slot, sub, &m) == 1)
+                got.push_back(m);
+            return got.size() >= count;
+        },
+        SERVICE_DEADLINE_MS);
+    return got;
+}
+
+/** TC56 / AC15 b2: a message on plant/line2/cmd reaches the plant/+/cmd subscription once, with its actual topic. */
+static void wildcard_subscription_reads_payload_and_actual_topic()
+{
+    std::printf("TC56: plant/+/cmd hands over \"start\" from plant/line2/cmd once\n");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    uint8_t sub = 0;
+    CHECK(subscribe_active(c, "plant/+/cmd", 1, &sub), "the subscription on plant/+/cmd becomes active");
+    auto subs = broker.subscribes();
+    CHECK(subs.size() == 1 && subs[0].filters == std::vector<std::string>{"plant/+/cmd"} &&
+              subs[0].qos == std::vector<uint8_t>{1},
+          "one SUBSCRIBE carries plant/+/cmd at QoS 1");
+
+    broker.publish_to(0, "plant/line2/cmd", "start", 1, 7);
+    auto got = receive(c, sub, 1);
+
+    CHECK(got.size() == 1, "one message is handed over");
+    CHECK(!got.empty() && got[0].topic == "plant/line2/cmd", "TOPIC is the actual topic, not the filter");
+    CHECK(!got.empty() && got[0].payload == "start", "PAYLOAD is \"start\"");
+    CHECK(pop(c.slot, sub, nullptr) != 1, "the message is handed over for one call only");
+    release(c);
+}
+
+/** BR52: + matches one level and # the rest; a topic no active subscription matches reaches no queue. */
+static void only_matching_subscriptions_receive()
+{
+    std::printf("matching: + is one level, # is the rest, unmatched topics reach no queue\n");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    uint8_t plus = 0;
+    uint8_t hash = 0;
+    CHECK(subscribe_active(c, "plant/+/cmd", 0, &plus), "plant/+/cmd becomes active");
+    CHECK(subscribe_active(c, "plant/line1/#", 0, &hash), "plant/line1/# becomes active");
+
+    broker.publish_to(0, "plant/line2/cmd", "a", 0);
+    broker.publish_to(0, "plant/line1/x/y", "b", 0);
+    broker.publish_to(0, "plant/a/b/cmd", "c", 0);
+    broker.publish_to(0, "factory/line1/cmd", "d", 0);
+    broker.publish_to(0, "plant/line3/cmd", "e", 0);
+    auto on_plus = receive(c, plus, 2);
+    auto on_hash = drain(c.slot, hash);
+
+    CHECK(on_plus.size() == 2 && on_plus[0].topic == "plant/line2/cmd" && on_plus[0].payload == "a" &&
+              on_plus[1].topic == "plant/line3/cmd" && on_plus[1].payload == "e",
+          "plant/+/cmd receives plant/line2/cmd and plant/line3/cmd only");
+    CHECK(on_hash.size() == 1 && on_hash[0].topic == "plant/line1/x/y" && on_hash[0].payload == "b",
+          "plant/line1/# receives plant/line1/x/y only");
+    CHECK(pop(c.slot, plus, nullptr) != 1 && pop(c.slot, hash, nullptr) != 1,
+          "plant/a/b/cmd and factory/line1/cmd reached no queue");
+    release(c);
+}
+
+/** SUBACK failure: a SUBACK return code 0x80 ends the subscribe with SUBSCRIPTION_REFUSED (14) and leaves it inactive. */
+static void suback_failure_reports_subscription_refused()
+{
+    std::printf("subscribe: SUBACK 0x80 reports SUBSCRIPTION_REFUSED\n");
+    fake_mqtt::Broker broker;
+    broker.set_suback_code(0x80);
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    uint8_t sub = 0;
+    CHECK(subscribe(c, "plant/line1/cmd", 1, &sub) == OPENPLC_MQTT_ERR_OK, "subscribe_start answers OK");
+
+    openplc_mqtt_err rc = OPENPLC_MQTT_ERR_OK;
+    openplc_mqtt_subscription_status st{};
+    bool ended = scan_until(
+        {&c},
+        [&]
+        {
+            st = sub_status(c.slot, sub, &rc);
+            return rc != OPENPLC_MQTT_ERR_OK || st.subscribed;
+        },
+        SERVICE_DEADLINE_MS);
+
+    CHECK(ended && rc == OPENPLC_MQTT_ERR_SUBSCRIPTION_REFUSED, "MQTT_SUBSCRIBE reports SUBSCRIPTION_REFUSED (14)");
+    CHECK(st.last_error_code == OPENPLC_MQTT_ERR_SUBSCRIPTION_REFUSED,
+          "the subscription's last error code is SUBSCRIPTION_REFUSED");
+    CHECK(!st.subscribed, "the refused subscription is not active");
+    release(c);
+}
+
+enum class ShortBuffer
+{
+    Topic,
+    Payload
+};
+
+/** SEC03 receive_pop: a message larger than the caller's topic or payload buffer is dropped with -TOO_LONG, and nothing is written past either capacity. */
+static void receive_pop_never_writes_past_the_capacities(ShortBuffer which)
+{
+    const bool short_topic = which == ShortBuffer::Topic;
+    std::printf("receive_pop: a %s buffer too small drops the message with TOO_LONG and writes nothing past it\n",
+                short_topic ? "topic" : "payload");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    uint8_t sub = 0;
+    CHECK(subscribe_active(c, "plant/line2/cmd", 0, &sub), "the subscription on plant/line2/cmd becomes active");
+    broker.publish_to(0, "plant/line2/cmd", "start-the-line", 0);
+
+    const size_t topic_cap = short_topic ? 8 : 64;
+    const size_t payload_cap = short_topic ? 64 : 4;
+    const size_t guard = 16;
+    const uint8_t fill = 0xA5;
+    std::vector<char> topic(topic_cap + guard, static_cast<char>(fill));
+    std::vector<uint8_t> payload(payload_cap + guard, fill);
+    size_t topic_len = 0;
+    size_t payload_len = 0;
+    int r = 0;
+    scan_until(
+        {&c},
+        [&]
+        {
+            r = openplc_mqtt_receive_pop(c.slot, sub, topic.data(), topic_cap, &topic_len, payload.data(), payload_cap,
+                                         &payload_len);
+            return r != 0;
+        },
+        SERVICE_DEADLINE_MS);
+
+    CHECK(r == -static_cast<int>(OPENPLC_MQTT_ERR_TOO_LONG), "receive_pop returns -TOO_LONG (-11)");
+    bool untouched = true;
+    for (size_t i = topic_cap; i < topic.size(); ++i)
+        untouched = untouched && static_cast<uint8_t>(topic[i]) == fill;
+    for (size_t i = payload_cap; i < payload.size(); ++i)
+        untouched = untouched && payload[i] == fill;
+    CHECK(untouched, "no byte past either capacity was written");
+    broker.publish_to(0, "plant/line2/cmd", "next", 0);
+    auto got = receive(c, sub, 1);
+    CHECK(got.size() == 1 && got[0].payload == "next", "the message that did not fit was dropped, the next one follows");
+    release(c);
+}
+
+/** TC57 row 1 / AC15 b3 (also AS-RT-01's 1,025-byte row): a 1,025-byte payload is refused with TOO_LONG, never stored, and the connection stays open. */
+static void over_long_message_is_refused_never_cut()
+{
+    std::printf("TC57: a 1,025-byte message is refused with TOO_LONG; 1,024 bytes still arrive whole\n");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    uint8_t sub = 0;
+    CHECK(subscribe_active(c, "plant/line1/cmd", 1, &sub), "the subscription on plant/line1/cmd becomes active");
+
+    broker.publish_to(0, "plant/line1/cmd", std::string(MAX_PAYLOAD + 1, 'x'), 1, 1);
+    openplc_mqtt_err rc = OPENPLC_MQTT_ERR_OK;
+    openplc_mqtt_subscription_status st{};
+    bool refused = scan_until(
+        {&c},
+        [&]
+        {
+            st = sub_status(c.slot, sub, &rc);
+            return rc != OPENPLC_MQTT_ERR_OK;
+        },
+        SERVICE_DEADLINE_MS);
+
+    CHECK(refused && rc == OPENPLC_MQTT_ERR_TOO_LONG, "MQTT_SUBSCRIBE reports TOO_LONG (11)");
+    CHECK(st.last_error_code == OPENPLC_MQTT_ERR_TOO_LONG, "the subscription's last error code is TOO_LONG");
+    CHECK(pop(c.slot, sub, nullptr) != 1, "the program reads no message: nothing was stored, not even a cut part");
+
+    broker.publish_to(0, "plant/line1/cmd", std::string(MAX_PAYLOAD, 'y'), 1, 2);
+    auto got = receive(c, sub, 1);
+    CHECK(got.size() == 1 && got[0].payload == std::string(MAX_PAYLOAD, 'y'),
+          "a 1,024-byte message on the same connection arrives whole");
+    CHECK(c.status.connected && !broker.closed(0) && broker.connection_count() == 1, "the connection stayed open");
+    release(c);
+}
+
+/** TC58 / AC15 b3 (BR46): with no reads, D + 4 messages leave m1..mD queued, 4 lost and QUEUE_OVERFLOW; at QoS 1 each is still acknowledged. */
+static void full_queue_refuses_and_counts(uint8_t qos)
+{
+    std::printf("TC58: 20 messages at QoS %u into a queue of 16 leave m1..m16, LOST_COUNT 4, QUEUE_OVERFLOW\n", qos);
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    uint8_t sub = 0;
+    CHECK(subscribe_active(c, "plant/line1/cmd", qos, &sub), "the subscription on plant/line1/cmd becomes active");
+
+    const int sent = QUEUE_DEPTH + 4;
+    for (int i = 1; i <= sent; ++i)
+        broker.publish_to(0, "plant/line1/cmd", "m" + std::to_string(i), qos, static_cast<uint16_t>(i));
+    openplc_mqtt_err rc = OPENPLC_MQTT_ERR_OK;
+    openplc_mqtt_subscription_status st{};
+    scan_until(
+        {&c},
+        [&]
+        {
+            st = sub_status(c.slot, sub, &rc);
+            return st.lost_count >= 4;
+        },
+        SERVICE_DEADLINE_MS);
+
+    CHECK(st.lost_count == 4, "LOST_COUNT is 4");
+    CHECK(rc == OPENPLC_MQTT_ERR_QUEUE_OVERFLOW && st.last_error_code == OPENPLC_MQTT_ERR_QUEUE_OVERFLOW,
+          "MQTT_SUBSCRIBE reports QUEUE_OVERFLOW (12)");
+    auto got = drain(c.slot, sub);
+    bool in_order = got.size() == static_cast<size_t>(QUEUE_DEPTH);
+    for (size_t i = 0; in_order && i < got.size(); ++i)
+        in_order = got[i].payload == "m" + std::to_string(i + 1);
+    CHECK(in_order, "the program reads m1 to m16, in order, and nothing more");
+    if (qos == 1)
+    {
+        auto acked = [&]
+        {
+            size_t n = 0;
+            for (const auto &p : broker.packets(0))
+                if (p.type == fake_mqtt::PUBACK)
+                    n++;
+            return n;
+        };
+        CHECK(scan_until({&c}, [&] { return acked() >= static_cast<size_t>(sent); }, SERVICE_DEADLINE_MS),
+              "every message, the 4 refused ones included, got its PUBACK");
+    }
+    release(c);
+}
+
+/** TC65 row 1 / AC17 b1 (BR50): with 16 connections active, the 17th MQTT_CLIENT ends with LIMIT_REACHED and the 16 stay connected. */
+static void seventeenth_connection_gets_the_limit_code()
+{
+    std::printf("TC65: the 17th connection reports LIMIT_REACHED, the other 16 stay connected\n");
+    fake_mqtt::Broker broker;
+    std::vector<std::unique_ptr<BlockClient>> held;
+    std::vector<BlockClient *> clients;
+    for (int i = 1; i <= MAX_CONNECTIONS; ++i)
+    {
+        held.push_back(std::make_unique<BlockClient>(broker.port()));
+        held.back()->client_id = "limit-" + std::to_string(i);
+        clients.push_back(held.back().get());
+    }
+    auto all_connected = [&]
+    {
+        for (BlockClient *c : clients)
+            if (!c->status.connected)
+                return false;
+        return true;
+    };
+    CHECK(scan_until(clients, all_connected, SERVICE_DEADLINE_MS), "16 clients connect");
+
+    BlockClient extra(broker.port());
+    extra.client_id = "limit-17";
+    bool refused = scan_until({&extra}, [&] { return extra.status.error; }, SERVICE_DEADLINE_MS);
+    clients.push_back(&extra);
+    scan_for(clients, 200);
+    clients.pop_back();
+
+    CHECK(refused && extra.status.error_code == OPENPLC_MQTT_ERR_LIMIT_REACHED,
+          "the 17th MQTT_CLIENT reports LIMIT_REACHED (13)");
+    CHECK(extra.slot == 0 && !extra.status.connected, "the 17th holds no slot and is not connected");
+    CHECK(all_connected(), "the 16 others stay connected");
+    CHECK(broker.connects().size() == static_cast<size_t>(MAX_CONNECTIONS), "the 17th never reached the broker");
+    release(extra);
+    for (BlockClient *c : clients)
+        release(*c);
+}
+
+/** TC65 row 2 / AC17 b1 (BR50): with 16 subscriptions active on one connection, the 17th ends with LIMIT_REACHED and the 16 stay subscribed. */
+static void seventeenth_subscription_gets_the_limit_code()
+{
+    std::printf("TC65: the 17th subscription on one connection reports LIMIT_REACHED, the other 16 stay active\n");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    std::vector<uint8_t> subs(MAX_SUBSCRIPTIONS, 0);
+    bool all_active = true;
+    for (int i = 0; i < MAX_SUBSCRIPTIONS; ++i)
+        all_active = subscribe_active(c, "plant/s" + std::to_string(i + 1) + "/cmd", 0, &subs[i]) && all_active;
+    CHECK(all_active, "16 subscriptions become active");
+
+    uint8_t extra = 0;
+    openplc_mqtt_err rc = subscribe(c, "plant/s17/cmd", 0, &extra);
+    scan_for({&c}, 200);
+
+    CHECK(rc == OPENPLC_MQTT_ERR_LIMIT_REACHED, "the 17th subscribe_start answers LIMIT_REACHED (13)");
+    bool still = true;
+    for (uint8_t s : subs)
+        still = still && sub_status(c.slot, s).subscribed;
+    CHECK(still, "the 16 others stay subscribed");
+    CHECK(!subscribed_on(broker, 0, "plant/s17/cmd"), "the 17th filter never reached the broker");
+    release(c);
+}
+
+/** Unsubscribe: the job sends UNSUBSCRIBE, ends DONE on the UNSUBACK, and the dropped filter's messages reach no queue. */
+static void unsubscribe_drops_the_subscription()
+{
+    std::printf("unsubscribe: UNSUBSCRIBE, DONE, SUBSCRIBED FALSE and no more messages\n");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    uint8_t dropped = 0;
+    uint8_t kept = 0;
+    CHECK(subscribe_active(c, "plant/line1/cmd", 1, &dropped), "plant/line1/cmd becomes active");
+    CHECK(subscribe_active(c, "plant/line2/cmd", 0, &kept), "plant/line2/cmd becomes active");
+
+    uint16_t job = 0;
+    CHECK(unsubscribe(c, "plant/line1/cmd", &job) == OPENPLC_MQTT_ERR_OK, "unsubscribe_start answers OK");
+    openplc_mqtt_job_status js{};
+    scan_until(
+        {&c},
+        [&]
+        {
+            openplc_mqtt_job_poll(c.slot, job, &js);
+            return !js.busy;
+        },
+        SERVICE_DEADLINE_MS);
+
+    CHECK(js.done && !js.error, "the job ends DONE on the UNSUBACK");
+    auto unsubs = broker.unsubscribes();
+    CHECK(unsubs.size() == 1 && unsubs[0].filters == std::vector<std::string>{"plant/line1/cmd"},
+          "one UNSUBSCRIBE carries plant/line1/cmd");
+    CHECK(!sub_status(c.slot, dropped).subscribed, "the dropped subscription reports SUBSCRIBED FALSE");
+    broker.publish_to(0, "plant/line1/cmd", "after", 0);
+    broker.publish_to(0, "plant/line2/cmd", "barrier", 0);
+    CHECK(receive(c, kept, 1).size() == 1, "the kept subscription still receives");
+    CHECK(pop(c.slot, dropped, nullptr) != 1, "no message reaches the dropped subscription");
+    release(c);
+}
+
+enum class Malformed
+{
+    LengthPastData,
+    TopicPastEnd,
+    FiveByteLength,
+    WildcardTopic,
+    SecondConnack,
+    WrongTypeForState,
+    InvalidQos
+};
+
+/** The bytes the attacker's broker sends for each malformed case, and its name. */
+static std::vector<uint8_t> malformed_bytes(Malformed kind, const char **name)
+{
+    const std::string topic = "plant/line1/cmd";
+    std::vector<uint8_t> topic_field = {0x00, static_cast<uint8_t>(topic.size())};
+    topic_field.insert(topic_field.end(), topic.begin(), topic.end());
+    switch (kind)
+    {
+    case Malformed::LengthPastData:
+    {
+        *name = "a PUBLISH whose remaining length is 10 bytes more than the bytes that follow";
+        std::vector<uint8_t> pkt = {0x30, static_cast<uint8_t>(topic_field.size() + 3 + 10)};
+        pkt.insert(pkt.end(), topic_field.begin(), topic_field.end());
+        pkt.insert(pkt.end(), {'a', 'b', 'c'});
+        return pkt;
+    }
+    case Malformed::TopicPastEnd:
+    {
+        *name = "a PUBLISH whose topic length field runs 1 byte past the end of the packet";
+        std::vector<uint8_t> pkt = {0x30, static_cast<uint8_t>(topic_field.size() - 1)};
+        pkt.insert(pkt.end(), topic_field.begin(), topic_field.end() - 1);
+        return pkt;
+    }
+    case Malformed::FiveByteLength:
+        *name = "a PUBLISH whose remaining-length field is encoded in 5 bytes";
+        return {0x30, 0x80, 0x80, 0x80, 0x80, 0x01, 0x00, 0x01, 'x'};
+    case Malformed::WildcardTopic:
+        *name = "a PUBLISH on the topic plant/#/cmd, which contains a wildcard";
+        return fake_mqtt::encode_publish("plant/#/cmd", "x", 0, 0);
+    case Malformed::SecondConnack:
+        *name = "a second CONNACK after the connection was accepted";
+        return {0x20, 0x02, 0x00, 0x00};
+    case Malformed::WrongTypeForState:
+        *name = "a PINGREQ, a packet only a client sends";
+        return {0xC0, 0x00};
+    case Malformed::InvalidQos:
+    {
+        *name = "a PUBLISH with QoS 3";
+        std::vector<uint8_t> pkt = {0x36, static_cast<uint8_t>(topic_field.size() + 2 + 1)};
+        pkt.insert(pkt.end(), topic_field.begin(), topic_field.end());
+        pkt.insert(pkt.end(), {0x00, 0x01, 'x'});
+        return pkt;
+    }
+    }
+    return {};
+}
+
+/** AS-RT-01 / SEC03: each malformed packet from the broker closes the connection with PROTOCOL_VIOLATION and queues nothing; the sanitizer run reports no error. Row 1 is a PUBLISH 10 bytes short followed by the broker's half-close (FIN mid-packet). */
+static void malformed_packet_closes_with_protocol_violation(Malformed kind)
+{
+    const char *name = "";
+    std::vector<uint8_t> bytes = malformed_bytes(kind, &name);
+    std::printf("AS-RT-01: %s\n", name);
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    uint8_t sub = 0;
+    CHECK(subscribe_active(c, "plant/+/cmd", 1, &sub), "the subscription on plant/+/cmd becomes active");
+
+    broker.send_raw(0, bytes);
+    if (kind == Malformed::LengthPastData)
+        broker.half_close(0);
+    bool violated = scan_until(
+        {&c}, [&] { return c.status.error && c.status.error_code == OPENPLC_MQTT_ERR_PROTOCOL_VIOLATION; },
+        SERVICE_DEADLINE_MS);
+
+    CHECK(violated, "MQTT_CLIENT reports PROTOCOL_VIOLATION (16)");
+    CHECK(scan_until({&c}, [&] { return broker.closed(0); }, SERVICE_DEADLINE_MS), "the connection is closed");
+    CHECK(drain(c.slot, sub).empty(), "no subscription queue gained a message");
+    release(c);
+}
+
+int main()
+{
+    return run_cases(
+        []
+        {
+            wildcard_subscription_reads_payload_and_actual_topic();
+            only_matching_subscriptions_receive();
+            over_long_message_is_refused_never_cut();
+            full_queue_refuses_and_counts(0);
+            full_queue_refuses_and_counts(1);
+            seventeenth_connection_gets_the_limit_code();
+            seventeenth_subscription_gets_the_limit_code();
+            unsubscribe_drops_the_subscription();
+            suback_failure_reports_subscription_refused();
+            receive_pop_never_writes_past_the_capacities(ShortBuffer::Topic);
+            receive_pop_never_writes_past_the_capacities(ShortBuffer::Payload);
+            malformed_packet_closes_with_protocol_violation(Malformed::LengthPastData);
+            malformed_packet_closes_with_protocol_violation(Malformed::TopicPastEnd);
+            malformed_packet_closes_with_protocol_violation(Malformed::FiveByteLength);
+            malformed_packet_closes_with_protocol_violation(Malformed::WildcardTopic);
+            malformed_packet_closes_with_protocol_violation(Malformed::SecondConnack);
+            malformed_packet_closes_with_protocol_violation(Malformed::WrongTypeForState);
+            malformed_packet_closes_with_protocol_violation(Malformed::InvalidQos);
+        });
+}

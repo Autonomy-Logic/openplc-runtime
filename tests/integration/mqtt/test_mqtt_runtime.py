@@ -20,6 +20,7 @@ from mqtt_it import (
     block_broker_port,
     cmd,
     nft_counter,
+    report_fields,
     status,
     unblock_broker_port,
     wait_until,
@@ -31,11 +32,6 @@ TC55_PAYLOAD = b'{"temp":21.5,"run":true}'
 OVERRUN = "scan overrun"
 NO_ATTEMPT_WINDOW_S = 60
 TC63_DURATION_S = 120
-
-
-def report_fields(payload):
-    """The publish variant's report, `p1=..;busy=..;done=..;lost=..;lostcode=..`, as a dict."""
-    return dict(item.split("=", 1) for item in payload.decode().split(";") if "=" in item)
 
 
 def test_wiring_fixture_so_loaded_by_plc_main_connects(runtime, broker):
