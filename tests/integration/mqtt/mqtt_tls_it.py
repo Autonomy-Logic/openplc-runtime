@@ -17,6 +17,8 @@ EXPIRED = ("250101000000Z", "260101235959Z")
 KEY_MARK = "IT-CLIENT-KEY"
 CERT_TABLE = "mqtt_it_certs.cpp"
 KEY_CAPACITY = 2048
+PUBLIC_BROKER = ("test.mosquitto.org", 8886)
+CLIENT_CONNECT_TIMEOUT_S = 10.0
 
 TLS_VARIANTS = {
     "tls-public": None,
@@ -226,6 +228,37 @@ def handshake_version(version):
     with socket.create_connection((PLANT_ADDR, TLS_PORT), timeout=5) as raw:
         with ctx.wrap_socket(raw, server_hostname=PLANT_HOST) as tls:
             return tls.version()
+
+
+def probe_public_broker(timeout=CLIENT_CONNECT_TIMEOUT_S):
+    """Times a TLS handshake with test.mosquitto.org:8886, verified against the system CA store,
+    then an MQTT CONNECT, all within `timeout` seconds, as MQTT_CLIENT's connect timeout bounds it.
+
+    Returns (seconds, None) on an accepted CONNACK, or (seconds, why) when the broker did not give
+    one in time. A certificate the system store does not verify raises ssl.SSLCertVerificationError:
+    that is the behaviour under test, never a reason to skip.
+    """
+    client_id = f"it-probe-{time.time_ns() % 10**9}".encode()
+    body = b"\x00\x04MQTT\x04\x02\x00\x3c" + len(client_id).to_bytes(2, "big") + client_id
+    connect = b"\x10" + bytes([len(body)]) + body
+    ctx = ssl.create_default_context()
+    t0 = time.monotonic()
+    try:
+        with socket.create_connection(PUBLIC_BROKER, timeout=timeout) as raw:
+            with ctx.wrap_socket(raw, server_hostname=PUBLIC_BROKER[0]) as tls:
+                tls.settimeout(max(0.1, timeout - (time.monotonic() - t0)))
+                tls.sendall(connect)
+                ack = tls.recv(4)
+                if ack == b"\x20\x02\x00\x00":
+                    tls.sendall(b"\xe0\x00")
+    except ssl.SSLCertVerificationError:
+        raise
+    except OSError as exc:
+        return time.monotonic() - t0, f"{type(exc).__name__}: {exc}"
+    took = time.monotonic() - t0
+    if ack != b"\x20\x02\x00\x00":
+        return took, f"no accepted CONNACK (got {ack!r})"
+    return took, None
 
 
 @dataclass

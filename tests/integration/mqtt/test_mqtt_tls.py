@@ -1,14 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Autonomy®
 
-import socket
 import ssl
 
 import pytest
 from mqtt_it import PASSWORD, wait_until
-from mqtt_tls_it import fragments_in, handshake_version, mosquitto_tls_lines, pem_body
+from mqtt_tls_it import (
+    CLIENT_CONNECT_TIMEOUT_S,
+    fragments_in,
+    handshake_version,
+    mosquitto_tls_lines,
+    pem_body,
+    probe_public_broker,
+)
 
-PUBLIC_BROKER = ("test.mosquitto.org", 8886)
 RT02_PASSWORD = b"Mq-marker-RT02"
 REPORT_WAIT_S = 30
 
@@ -35,17 +40,27 @@ def test_wiring_tc70_tls_default_connects_with_a_ca_from_the_project_list(
 
 def test_tc70_tls_default_connects_to_a_broker_with_a_public_ca(runtime, broker, subscriber):
     """TC70 row 1 / AC06 b2: with TLS left unset and no CA name, the system CA bundle verifies
-    test.mosquitto.org:8886; skipped, not passed, when that broker is unreachable."""
-    try:
-        socket.create_connection(PUBLIC_BROKER, timeout=5).close()
-    except OSError:
-        pytest.skip("test.mosquitto.org:8886 is unreachable")
+    test.mosquitto.org:8886. Skipped, not passed, when that broker gives no verified handshake and
+    accepted CONNACK within the client's 10 s connect timeout before the run, or when the client
+    reports BROKER_UNREACHABLE (2) and a probe then needs over half that timeout. Codes 4 and 8,
+    and a 2 while the broker answers fast, still fail."""
+    took, why = probe_public_broker()
+    if why is not None:
+        pytest.skip(f"test.mosquitto.org:8886 is not usable: {why}, after {took:.1f} s")
     broker.start()
     sub = subscriber()
     runtime("tls-public")
 
     report = sub.wait_payload(report_topic("tls-public"), 60)
 
+    if report == b"err=2":
+        took, why = probe_public_broker()
+        if why is not None or took > CLIENT_CONNECT_TIMEOUT_S / 2:
+            outcome = why or "CONNACK accepted"
+            pytest.skip(
+                f"test.mosquitto.org:8886 timed the client out (2); a probe then: {outcome}, "
+                f"{took:.1f} s"
+            )
     assert report == b"connected"
 
 
