@@ -70,6 +70,8 @@ add_executable(plc_main
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/netsvc/netsvc_text.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/mqtt/mqtt_service.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/mqtt/mqtt_session.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/mqtt/mqtt_subscription.c
+    ${CMAKE_SOURCE_DIR}/core/src/plc_app/mqtt/mqtt_topic.c
     ${CMAKE_SOURCE_DIR}/core/src/plc_app/mqtt/coreMQTT/source/core_mqtt_serializer.c
 )
 

@@ -43,7 +43,7 @@ static ssize_t tcp_send(netsvc_conn *conn, const uint8_t *buf, size_t len)
     }
 }
 
-/** Non-blocking receive; a zero-byte read is the peer's close. */
+/** Non-blocking receive; a zero-byte read is the peer's orderly close, a reset is an error. */
 static ssize_t tcp_recv(netsvc_conn *conn, uint8_t *buf, size_t cap)
 {
     for (;;)
@@ -57,7 +57,7 @@ static ssize_t tcp_recv(netsvc_conn *conn, uint8_t *buf, size_t cap)
             continue;
         if (errno == EAGAIN || errno == EWOULDBLOCK)
             return 0;
-        return errno == ECONNRESET ? NETSVC_IO_CLOSED : NETSVC_IO_ERROR;
+        return NETSVC_IO_ERROR;
     }
 }
 

@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "mqtt_internal.h"
+#include "mqtt_topic.h"
 #include "netsvc/netsvc_clock.h"
 #include "netsvc/netsvc_host.h"
 #include "utils/log.h"
@@ -51,17 +52,6 @@ static mqtt_connection *slot_conn(uint8_t slot)
     if (slot == 0 || slot > MQTT_MAX_CONNECTIONS)
         return NULL;
     return &g_conns[slot - 1u];
-}
-
-/** True when `len` bytes of `text` hold a NUL or an MQTT wildcard, which a topic name cannot. */
-static bool has_wildcard_or_nul(const char *text, size_t len)
-{
-    for (size_t i = 0; i < len; ++i)
-    {
-        if (text[i] == '+' || text[i] == '#' || text[i] == '\0')
-            return true;
-    }
-    return false;
 }
 
 /** Copies an optional string input; a NULL pointer or zero length is unset. */
@@ -123,7 +113,7 @@ static openplc_mqtt_err snapshot_config(mqtt_config *out, const openplc_mqtt_cli
             copy_text(out->will_topic, &out->will_topic_len, cfg->will_topic, cfg->will_topic_len);
     if (err == OPENPLC_MQTT_ERR_OK && out->will_topic_len > 0)
     {
-        if (has_wildcard_or_nul(out->will_topic, out->will_topic_len) || cfg->will_qos > 1u ||
+        if (!mqtt_topic_name_valid(out->will_topic, out->will_topic_len) || cfg->will_qos > 1u ||
             (cfg->will_payload == NULL && cfg->will_payload_len > 0))
             err = OPENPLC_MQTT_ERR_INVALID_INPUT;
         else if (cfg->will_payload_len > MQTT_MAX_PAYLOAD_BYTES)
@@ -204,11 +194,13 @@ static openplc_mqtt_err claim_slot(uint8_t *slot, const openplc_mqtt_client_conf
     }
 
     reset_jobs(c);
+    mqtt_subs_reset(c);
     c->config_error = snapshot_config(&c->cfg, cfg);
     c->phase =
         c->config_error == OPENPLC_MQTT_ERR_OK ? MQTT_PHASE_WAIT_RETRY : MQTT_PHASE_CONFIG_ERROR;
     c->fresh           = true;
     c->retry_at_ms     = 0;
+    c->retry_count     = 0;
     c->out_head        = 0;
     c->out_tail        = 0;
     c->in_len          = 0;
@@ -316,24 +308,28 @@ static mqtt_job *claim_job(mqtt_connection *c, size_t *index_out)
     return NULL;
 }
 
-/** C1 publish_start: checks the inputs, copies topic and payload into a free job and queues it;
- * never waits. */
-static openplc_mqtt_err svc_publish_start(uint8_t slot, const char *topic, size_t topic_len,
-                                          const uint8_t *payload, size_t payload_len, uint8_t qos,
-                                          bool retain, uint16_t *job_out)
+/** The slot behind `slot` when it is active and connected, or NULL. */
+static mqtt_connection *connected_conn(uint8_t slot)
 {
-    if (job_out == NULL || slot > MQTT_MAX_CONNECTIONS)
-        return OPENPLC_MQTT_ERR_INVALID_INPUT;
-    if (topic == NULL || topic_len == 0 || qos > 1u || (payload == NULL && payload_len > 0))
-        return OPENPLC_MQTT_ERR_INVALID_INPUT;
-    if (topic_len > MQTT_MAX_STRING_BYTES || payload_len > MQTT_MAX_PAYLOAD_BYTES)
-        return OPENPLC_MQTT_ERR_TOO_LONG;
-    if (has_wildcard_or_nul(topic, topic_len))
-        return OPENPLC_MQTT_ERR_INVALID_INPUT;
-
     mqtt_connection *c = slot_conn(slot);
     if (c == NULL || atomic_load_explicit(&c->state, memory_order_acquire) != MQTT_SLOT_ACTIVE ||
         !atomic_load_explicit(&c->connected, memory_order_acquire))
+        return NULL;
+    return c;
+}
+
+/**
+ * Claims a job of `slot`'s connection, copies `topic` and `payload` into it and
+ * queues it for the service; the inputs were checked by the caller.
+ *
+ * @return OPENPLC_MQTT_ERR_OK with the handle in `job_out`, NOT_CONNECTED or LIMIT_REACHED.
+ */
+static openplc_mqtt_err start_job(uint8_t slot, mqtt_job_kind kind, const char *topic,
+                                  size_t topic_len, const uint8_t *payload, size_t payload_len,
+                                  uint8_t qos, bool retain, uint16_t *job_out)
+{
+    mqtt_connection *c = connected_conn(slot);
+    if (c == NULL)
         return OPENPLC_MQTT_ERR_NOT_CONNECTED;
 
     size_t index = 0;
@@ -345,6 +341,7 @@ static openplc_mqtt_err svc_publish_start(uint8_t slot, const char *topic, size_
     j->generation = (uint16_t)((j->generation + 1u) & ((1u << (16 - MQTT_JOB_INDEX_BITS)) - 1u));
     if (j->generation == 0)
         j->generation = 1;
+    j->kind = (uint8_t)kind;
     memcpy(j->topic, topic, topic_len);
     j->topic_len = (uint16_t)topic_len;
     if (payload_len > 0)
@@ -361,6 +358,24 @@ static openplc_mqtt_err svc_publish_start(uint8_t slot, const char *topic, size_
     atomic_store_explicit(&j->state, MQTT_JOB_QUEUED, memory_order_release);
     *job_out = handle;
     return OPENPLC_MQTT_ERR_OK;
+}
+
+/** C1 publish_start: checks the inputs, copies topic and payload into a free job and queues it;
+ * never waits. */
+static openplc_mqtt_err svc_publish_start(uint8_t slot, const char *topic, size_t topic_len,
+                                          const uint8_t *payload, size_t payload_len, uint8_t qos,
+                                          bool retain, uint16_t *job_out)
+{
+    if (job_out == NULL || slot > MQTT_MAX_CONNECTIONS)
+        return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    if (topic == NULL || topic_len == 0 || qos > 1u || (payload == NULL && payload_len > 0))
+        return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    if (topic_len > MQTT_MAX_STRING_BYTES || payload_len > MQTT_MAX_PAYLOAD_BYTES)
+        return OPENPLC_MQTT_ERR_TOO_LONG;
+    if (!mqtt_topic_name_valid(topic, topic_len))
+        return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    return start_job(slot, MQTT_JOB_PUBLISH, topic, topic_len, payload, payload_len, qos, retain,
+                     job_out);
 }
 
 /** C1 job_poll: reads a job by the slot it started on; a handle of an earlier use answers
@@ -412,60 +427,182 @@ static openplc_mqtt_err svc_job_poll(uint8_t slot, uint16_t job, openplc_mqtt_jo
     return st->error ? st->error_code : OPENPLC_MQTT_ERR_OK;
 }
 
-/** C1 subscribe_start: subscriptions are not in this runtime yet. */
+/** True when `filter` is a topic filter the profile accepts: valid and at most 254 bytes. */
+static bool filter_accepted(const char *filter, size_t filter_len)
+{
+    return filter_len <= MQTT_MAX_STRING_BYTES && mqtt_topic_filter_valid(filter, filter_len);
+}
+
+/** Claims a free subscription, or the one that ended longest ago; NULL when all 16 are in use. */
+static mqtt_subscription *claim_sub(mqtt_connection *c, size_t *index_out)
+{
+    for (size_t i = 0; i < MQTT_SUBS_PER_CONNECTION; ++i)
+    {
+        int expected = MQTT_SUB_FREE;
+        if (atomic_compare_exchange_strong_explicit(&c->subs[i].state, &expected, MQTT_SUB_FILLING,
+                                                    memory_order_acq_rel, memory_order_acquire))
+        {
+            *index_out = i;
+            return &c->subs[i];
+        }
+    }
+    for (size_t attempt = 0; attempt < MQTT_SUBS_PER_CONNECTION; ++attempt)
+    {
+        size_t best      = MQTT_SUBS_PER_CONNECTION;
+        uint32_t best_at = 0;
+        for (size_t i = 0; i < MQTT_SUBS_PER_CONNECTION; ++i)
+        {
+            if (atomic_load_explicit(&c->subs[i].state, memory_order_acquire) != MQTT_SUB_ENDED)
+                continue;
+            uint32_t at = c->subs[i].finished_seq;
+            if (best == MQTT_SUBS_PER_CONNECTION || (int32_t)(at - best_at) < 0)
+            {
+                best    = i;
+                best_at = at;
+            }
+        }
+        if (best == MQTT_SUBS_PER_CONNECTION)
+            return NULL;
+        int expected = MQTT_SUB_ENDED;
+        if (atomic_compare_exchange_strong_explicit(&c->subs[best].state, &expected,
+                                                    MQTT_SUB_FILLING, memory_order_acq_rel,
+                                                    memory_order_acquire))
+        {
+            *index_out = best;
+            return &c->subs[best];
+        }
+    }
+    return NULL;
+}
+
+/** C1 subscribe_start: checks the filter, claims one of the connection's 16 subscriptions and
+ * queues its SUBSCRIBE; never waits. */
 static openplc_mqtt_err svc_subscribe_start(uint8_t slot, const char *filter, size_t filter_len,
                                             uint8_t qos, uint8_t *sub_out)
 {
-    (void)slot;
-    (void)filter;
-    (void)filter_len;
-    (void)qos;
-    (void)sub_out;
-    return OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+    if (sub_out == NULL || slot > MQTT_MAX_CONNECTIONS || qos > 1u ||
+        !filter_accepted(filter, filter_len))
+        return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    mqtt_connection *c = connected_conn(slot);
+    if (c == NULL)
+        return OPENPLC_MQTT_ERR_NOT_CONNECTED;
+
+    size_t index         = 0;
+    mqtt_subscription *s = claim_sub(c, &index);
+    if (s == NULL)
+        return OPENPLC_MQTT_ERR_LIMIT_REACHED;
+
+    atomic_store_explicit(&s->handle, 0, memory_order_release);
+    s->generation = (uint8_t)((s->generation + 1u) & ((1u << (8 - MQTT_SUB_INDEX_BITS)) - 1u));
+    if (s->generation == 0)
+        s->generation = 1;
+    memcpy(s->filter, filter, filter_len);
+    s->filter_len = (uint16_t)filter_len;
+    s->qos        = qos;
+    s->start_ms   = netsvc_now_ms();
+    s->order      = atomic_fetch_add_explicit(&c->next_order, 1u, memory_order_relaxed);
+    atomic_store_explicit(&s->last_error, OPENPLC_MQTT_ERR_OK, memory_order_relaxed);
+    atomic_store_explicit(&s->lost_count, 0, memory_order_relaxed);
+
+    uint8_t handle = (uint8_t)((s->generation << MQTT_SUB_INDEX_BITS) | index);
+    atomic_store_explicit(&s->handle, handle, memory_order_release);
+    atomic_store_explicit(&s->state, MQTT_SUB_QUEUED, memory_order_release);
+    *sub_out = handle;
+    return OPENPLC_MQTT_ERR_OK;
 }
 
-/** C1 unsubscribe_start: subscriptions are not in this runtime yet. */
+/** C1 unsubscribe_start: checks the filter and queues an UNSUBSCRIBE job; never waits. */
 static openplc_mqtt_err svc_unsubscribe_start(uint8_t slot, const char *filter, size_t filter_len,
                                               uint16_t *job_out)
 {
-    (void)slot;
-    (void)filter;
-    (void)filter_len;
-    (void)job_out;
-    return OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+    if (job_out == NULL || slot > MQTT_MAX_CONNECTIONS || !filter_accepted(filter, filter_len))
+        return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    return start_job(slot, MQTT_JOB_UNSUBSCRIBE, filter, filter_len, NULL, 0, 0, false, job_out);
 }
 
-/** C1 subscription_poll: subscriptions are not in this runtime yet. */
+/** The subscription behind `sub` of `c`; the caller compares its handle. */
+static mqtt_subscription *sub_entry(mqtt_connection *c, uint8_t sub)
+{
+    return &c->subs[sub & ((1u << MQTT_SUB_INDEX_BITS) - 1u)];
+}
+
+/** C1 subscription_poll: reads a subscription's atomics by the slot it started on; a handle of an
+ * earlier use answers CONNECTION_LOST. */
 static openplc_mqtt_err svc_subscription_poll(uint8_t slot, uint8_t sub,
                                               openplc_mqtt_subscription_status *st)
 {
-    (void)slot;
-    (void)sub;
-    if (st != NULL)
+    if (st == NULL)
+        return OPENPLC_MQTT_ERR_INVALID_INPUT;
+    st->subscribed      = false;
+    st->lost_count      = 0;
+    st->last_error_code = OPENPLC_MQTT_ERR_CONNECTION_LOST;
+    if (slot > MQTT_MAX_CONNECTIONS || sub == 0)
     {
-        st->subscribed      = false;
-        st->lost_count      = 0;
-        st->last_error_code = OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+        st->last_error_code = OPENPLC_MQTT_ERR_INVALID_INPUT;
+        return st->last_error_code;
     }
-    return OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+    mqtt_connection *c = slot_conn(slot);
+    if (c == NULL)
+        return st->last_error_code;
+
+    mqtt_subscription *s = sub_entry(c, sub);
+    uint8_t before       = atomic_load_explicit(&s->handle, memory_order_acquire);
+    int state            = atomic_load_explicit(&s->state, memory_order_acquire);
+    int code             = atomic_load_explicit(&s->last_error, memory_order_acquire);
+    uint32_t lost        = atomic_load_explicit(&s->lost_count, memory_order_acquire);
+    uint8_t after        = atomic_load_explicit(&s->handle, memory_order_acquire);
+    if (before != sub || after != sub)
+        return st->last_error_code;
+
+    st->subscribed      = state == MQTT_SUB_ACTIVE;
+    st->lost_count      = lost;
+    st->last_error_code = (openplc_mqtt_err)code;
+    return st->last_error_code;
 }
 
-/** C1 receive_pop: subscriptions are not in this runtime yet. */
+/** C1 receive_pop: takes the slot lock with a try-lock only and pops the oldest queued message;
+ * returns 0 while the service holds the slot. */
 static int svc_receive_pop(uint8_t slot, uint8_t sub, char *topic, size_t topic_cap,
                            size_t *topic_len_out, uint8_t *payload, size_t payload_cap,
                            size_t *payload_len_out)
 {
-    (void)slot;
-    (void)sub;
-    (void)topic;
-    (void)topic_cap;
-    (void)payload;
-    (void)payload_cap;
-    if (topic_len_out != NULL)
-        *topic_len_out = 0;
-    if (payload_len_out != NULL)
-        *payload_len_out = 0;
-    return -(int)OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET;
+    if (topic_len_out == NULL || payload_len_out == NULL)
+        return -(int)OPENPLC_MQTT_ERR_INVALID_INPUT;
+    *topic_len_out   = 0;
+    *payload_len_out = 0;
+    if (slot > MQTT_MAX_CONNECTIONS || sub == 0 || (topic == NULL && topic_cap > 0) ||
+        (payload == NULL && payload_cap > 0))
+        return -(int)OPENPLC_MQTT_ERR_INVALID_INPUT;
+    mqtt_connection *c = slot_conn(slot);
+    if (c == NULL || !netsvc_slot_try_enter(&c->lock))
+        return 0;
+
+    mqtt_subscription *s = sub_entry(c, sub);
+    int state            = atomic_load_explicit(&s->state, memory_order_acquire);
+    bool has_queue =
+        state == MQTT_SUB_ACTIVE || state == MQTT_SUB_RESTORE || state == MQTT_SUB_RESTORE_SENT;
+    if (!has_queue || atomic_load_explicit(&s->handle, memory_order_acquire) != sub ||
+        s->count == 0)
+    {
+        netsvc_slot_leave(&c->lock);
+        return 0;
+    }
+    const mqtt_message *m = &s->queue[s->head];
+    s->head               = (uint8_t)((s->head + 1u) % MQTT_QUEUE_DEPTH);
+    s->count--;
+    int result = -(int)OPENPLC_MQTT_ERR_TOO_LONG;
+    if (m->topic_len <= topic_cap && m->payload_len <= payload_cap)
+    {
+        if (m->topic_len > 0)
+            memcpy(topic, m->topic, m->topic_len);
+        if (m->payload_len > 0)
+            memcpy(payload, m->payload, m->payload_len);
+        *topic_len_out   = m->topic_len;
+        *payload_len_out = m->payload_len;
+        result           = 1;
+    }
+    netsvc_slot_leave(&c->lock);
+    return result;
 }
 
 /** The operations bound into programs. */

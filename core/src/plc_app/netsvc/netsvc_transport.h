@@ -39,8 +39,8 @@ extern "C"
         /** Writes up to `len` bytes: the bytes taken, 0 when it would block, NETSVC_IO_CLOSED or
          * NETSVC_IO_ERROR. */
         ssize_t (*send)(struct netsvc_conn *conn, const uint8_t *buf, size_t len);
-        /** Reads up to `cap` bytes: the bytes read, 0 when none are ready, NETSVC_IO_CLOSED or
-         * NETSVC_IO_ERROR. */
+        /** Reads up to `cap` bytes: the bytes read, 0 when none are ready, NETSVC_IO_CLOSED when
+         * the peer ended its side in order, NETSVC_IO_ERROR on a reset or failure. */
         ssize_t (*recv)(struct netsvc_conn *conn, uint8_t *buf, size_t cap);
         /** Closes the connection without waiting; the connection can be opened again. */
         void (*close)(struct netsvc_conn *conn);

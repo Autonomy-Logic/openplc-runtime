@@ -212,8 +212,8 @@ The runtime supports dynamically loaded plugins for hardware I/O:
 
 ## MQTT Client
 
-The MQTT function blocks (MQTT_CLIENT, MQTT_PUBLISH) of a program reach the broker through a network
-service in plc_main. A block call never waits on the network or on a lock the service holds.
+The MQTT function blocks (MQTT_CLIENT, MQTT_PUBLISH, MQTT_SUBSCRIBE, MQTT_UNSUBSCRIBE) of a program
+reach the broker through a network service in plc_main. A block call never waits on the network or on a lock the service holds.
 
 ### The Bridge and the Bind
 
@@ -244,6 +244,8 @@ Protocol-neutral parts the MQTT client runs on:
   calls `netsvc_slot_try_enter`, a try-lock that never waits.
 - `netsvc_transport.h`: the transport interface (connect step, send, receive, close; every call returns
   at once). `netsvc_tcp.c` is the plain TCP transport over non-blocking POSIX sockets, without SIGPIPE.
+  A receive reports the peer ending its side in order as `NETSVC_IO_CLOSED` and a reset as
+  `NETSVC_IO_ERROR`, so a protocol can tell a close inside a packet from a drop.
 - `netsvc_resolver`: a host name lookup (`getaddrinfo`) runs on its own detached thread, so a resolver
   that never answers holds neither the scan, nor the other connections, nor a stop. A numeric address
   is parsed in place, without a thread.
@@ -256,8 +258,9 @@ Protocol-neutral parts the MQTT client runs on:
 
 ### Sessions (`core/src/plc_app/mqtt/`)
 
-- 16 connection slots, allocated statically before any program runs, each with 32 publish jobs
-  (`mqtt_internal.h`). Topics and strings are at most 254 bytes, payloads at most 1,024 bytes, as the
+- 16 connection slots, allocated statically before any program runs, each with 32 publish and
+  unsubscribe jobs and 16 subscriptions of 16 queued messages each (`mqtt_internal.h`, about 6 MB in
+  all). Topics, topic filters and strings are at most 254 bytes, payloads at most 1,024 bytes, as the
   editor's Runtime v4 MQTT profile declares.
 - Packets are built and parsed with the vendored coreMQTT v2.3.1 serializer
   (`core/src/plc_app/mqtt/coreMQTT/`, MIT, listed in `security/components.json`); the sessions drive the
@@ -269,9 +272,13 @@ Protocol-neutral parts the MQTT client runs on:
   stable for the life of the slot. TLS and client certificates answer `NOT_SUPPORTED_ON_TARGET` and
   nothing is sent.
 - Errors: name lookup failed 1; TCP refused, a close or reset before CONNACK, or no CONNACK within the
-  timeout 2; CONNACK 1 to 3 is 20 and 4 or 5 is 3; a drop after CONNACK or a keep-alive without
-  PINGRESP within 10 s is 19; an unexpected packet is 16.
-  While enabled, a failed or lost connection is tried again 1 s later.
+  timeout 2; CONNACK 1 to 3 is 20 and 4 or 5 is 3; a drop after CONNACK (a reset, or the broker
+  closing at a packet boundary) or a keep-alive without PINGRESP within 10 s is 19; a protocol
+  violation is 16 and closes the connection (see Receiving below).
+- Reconnection: while enabled, a failed or lost connection is tried again 1, 2, 4, 8 and 16 s after
+  each failure in a row, then every 30 s, each delay counted from the previous failure; a connection
+  that reaches CONNACK starts the schedule over. MQTT_CLIENT keeps reporting the last failure's code
+  until it connects. Disabling the client stops the retries.
 - Publish: QoS 0 and 1. Not connected answers `NOT_CONNECTED` at once and the message is never sent.
   A QoS 1 publish not acknowledged within 10 s of its start ends with `ACK_TIMEOUT`. A publish still in
   flight when the connection drops, when the program disables the client or when the PLC stops ends
@@ -280,6 +287,33 @@ Protocol-neutral parts the MQTT client runs on:
   `CONNECTION_LOST`. When all 32 jobs of a connection are in flight, `publish_start` answers
   `LIMIT_REACHED`. A publish leaves 16 bytes of the 8 KiB outgoing buffer free, so PINGREQ and
   DISCONNECT always fit; while a broker stops reading, publishes stay busy instead of blocking.
+- Subscribe: one SUBSCRIBE per MQTT_SUBSCRIBE request, QoS 0 or 1, filters with `+` and `#`; a 17th
+  subscription on one connection answers `LIMIT_REACHED`. A SUBACK makes it active (`SUBSCRIBED`);
+  return code 0x80 ends it with `SUBSCRIPTION_REFUSED`; no SUBACK within 10 s ends it with
+  `ACK_TIMEOUT`. A subscribe in flight when the connection drops or the program disables the client
+  ends with `CONNECTION_LOST` and is not sent again. An active subscription survives a drop: it reads
+  not subscribed until the client reconnects, is subscribed again with no program action, and keeps the
+  messages it had queued. An ended subscription stays readable until its entry is reused or another
+  MQTT_CLIENT takes the slot; a handle of an earlier use then answers `CONNECTION_LOST`.
+- Unsubscribe: a job like a publish (`job_poll`). The UNSUBACK ends it DONE and ends every active
+  subscription with that exact filter; no UNSUBACK within 10 s is `ACK_TIMEOUT`, a drop or a disable is
+  `CONNECTION_LOST`.
+- Receiving: a PUBLISH is delivered, with its actual topic, to every active subscription whose filter
+  matches it (`mqtt_topic.c`); a topic no active subscription matches reaches no queue. Each
+  subscription queues up to 16 messages; a message reaching a full queue is refused, counted in
+  `LOST_COUNT` and reported as `QUEUE_OVERFLOW`. A payload over 1,024 bytes is reported as `TOO_LONG`
+  on the matching subscriptions and never stored, cut or not; a topic over 254 bytes reaches no queue.
+  Both keep the connection open, and a larger packet is dropped as it streams in rather than
+  buffered. Every QoS 1 PUBLISH gets its PUBACK, the refused ones included; when the outgoing buffer
+  has no room for it, the service stops reading that connection until it has.
+- Protocol violations close the connection with 16: the broker ending its side of the stream inside a
+  packet (a remaining length longer than the bytes that follow), a topic length past the end of the
+  packet, a remaining length in 5 bytes, a wildcard or NUL in a received topic name, a second CONNACK,
+  a packet type a broker never sends or not valid in the state, QoS 2 or 3, and a SUBACK return code
+  other than 0, 1 or 0x80. Length fields are checked before coreMQTT reads a field and before any copy.
+- Receive bound: each service iteration handles at most 16 incoming packets per connection
+  (`MQTT_RECEIVE_BOUND`); what is left waits for the next iteration, so a flooding broker cannot keep
+  the service on one connection, and the program's queue overflows instead.
 - Disable sends DISCONNECT when it fits the socket at once, closes, ends the jobs in flight and stops
   the retries; the stop path does the same for every slot. Passwords and usernames are wiped from the
   slot and the outgoing buffer when the connection closes.
@@ -293,9 +327,11 @@ A block call never waits:
 - `client_poll` takes the slot lock with a try-lock only, to act on an enable edge. When the service
   holds the slot it reports the previous state with `busy` TRUE, and the edge is acted on at a later
   call. The status itself is read from atomics.
-- `publish_start` and `job_poll` take no lock: a publish claims a job with a compare-and-swap, copies
-  the topic and payload into it and hands it to the service; `job_poll` reads the job's atomics.
-- The other operations answer `NOT_SUPPORTED_ON_TARGET` in this version.
+- `publish_start`, `unsubscribe_start`, `subscribe_start`, `job_poll` and `subscription_poll` take no
+  lock: a request claims a job or a subscription with a compare-and-swap, copies its inputs into it and
+  hands it to the service; the polls read atomics.
+- `receive_pop` takes the slot lock with a try-lock only; while the service holds the slot it returns 0
+  (no message this call) and the message waits for a later call.
 
 Test builds (`OPENPLC_MQTT_TEST_HOOKS`, defined by `tests/host/run.sh` and never by CMake or
 `Makefile.strucpp`) add `mqtt_service_test_hold_slot`, which keeps the service thread inside one slot's

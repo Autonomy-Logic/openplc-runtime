@@ -10,6 +10,7 @@
 
 #include "core_mqtt_serializer.h"
 #include "mqtt_internal.h"
+#include "mqtt_topic.h"
 #include "netsvc/netsvc_clock.h"
 #include "netsvc/netsvc_text.h"
 #include "utils/log.h"
@@ -114,6 +115,7 @@ int mqtt_session_init(mqtt_connection *c, uint8_t number)
         atomic_init(&c->jobs[i].handle, 0);
         atomic_init(&c->jobs[i].error_code, OPENPLC_MQTT_ERR_OK);
     }
+    mqtt_subs_init(c);
     return netsvc_slot_lock_init(&c->lock);
 }
 
@@ -134,6 +136,14 @@ static void fail_pending_jobs(mqtt_connection *c, openplc_mqtt_err code)
         if (s == MQTT_JOB_QUEUED || s == MQTT_JOB_SENT)
             finish_job(c, &c->jobs[i], MQTT_JOB_FAILED, code);
     }
+}
+
+/** Ends the program's publishes, unsubscribes and subscribes in flight while the connection is not
+ * up. */
+static void fail_pending_requests(mqtt_connection *c)
+{
+    fail_pending_jobs(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+    mqtt_subs_fail_pending(c);
 }
 
 /** Free room in the outgoing buffer, after moving unsent bytes to its start. */
@@ -198,25 +208,42 @@ static void drop_socket(mqtt_connection *c)
     c->out_head     = 0;
     c->out_tail     = 0;
     c->in_len       = 0;
+    c->in_skip      = 0;
+    c->in_skip_id   = false;
+    c->in_skip_tail = 0;
     c->ping_pending = false;
 }
 
-/** Ends an attempt or a connection with `code` and schedules the retry. */
+/** Delay before the next attempt after `failures` failures in a row: 1, 2, 4, 8 and 16 s, then 30
+ * s. */
+static uint32_t retry_delay_ms(uint32_t failures)
+{
+    if (failures > MQTT_RETRY_DOUBLINGS)
+        return MQTT_RETRY_STEADY_MS;
+    return MQTT_RETRY_FIRST_MS << failures;
+}
+
+/** Ends an attempt or a connection with `code` and schedules the retry on the backoff. */
 static void fail_connection(mqtt_connection *c, openplc_mqtt_err code, uint64_t now)
 {
     bool was_connected = c->phase == MQTT_PHASE_CONNECTED;
     drop_socket(c);
     netsvc_resolve_reset(&c->resolve);
     fail_pending_jobs(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+    mqtt_subs_connection_lost(c);
     atomic_store_explicit(&c->error_code, code, memory_order_relaxed);
     atomic_store_explicit(&c->connected, false, memory_order_release);
     atomic_store_explicit(&c->connecting, false, memory_order_release);
+    uint32_t delay = retry_delay_ms(c->retry_count);
+    if (c->retry_count <= MQTT_RETRY_DOUBLINGS)
+        c->retry_count++;
     c->phase       = MQTT_PHASE_WAIT_RETRY;
-    c->retry_at_ms = now + MQTT_RETRY_DELAY_MS;
+    c->retry_at_ms = now + delay;
     if (was_connected || code != c->logged_error)
     {
-        log_warn("[mqtt] connection %u: %s; retrying every %u ms while enabled",
-                 (unsigned)c->number, describe(code), MQTT_RETRY_DELAY_MS);
+        log_warn("[mqtt] connection %u: %s; next attempt in %u ms, backing off to every %u ms "
+                 "while enabled",
+                 (unsigned)c->number, describe(code), (unsigned)delay, MQTT_RETRY_STEADY_MS);
         c->logged_error = code;
     }
 }
@@ -422,6 +449,7 @@ static void enter_connected(mqtt_connection *c, uint64_t now)
     c->ping_pending   = false;
     c->last_tx_ms     = now;
     c->next_packet_id = 0;
+    c->retry_count    = 0;
     atomic_store_explicit(&c->error_code, OPENPLC_MQTT_ERR_OK, memory_order_relaxed);
     atomic_store_explicit(&c->connected, true, memory_order_release);
     atomic_store_explicit(&c->connecting, false, memory_order_release);
@@ -429,7 +457,16 @@ static void enter_connected(mqtt_connection *c, uint64_t now)
     log_info("[mqtt] connection %u: connected", (unsigned)c->number);
 }
 
-/** Next packet identifier not held by a publish awaiting its PUBACK. */
+/** True when a publish job waits for `packet_id`'s PUBACK or an unsubscribe job for its UNSUBACK.
+ */
+static bool job_holds_packet_id(const mqtt_job *j, uint16_t packet_id)
+{
+    return atomic_load_explicit(&j->state, memory_order_acquire) == MQTT_JOB_SENT &&
+           (j->kind == MQTT_JOB_UNSUBSCRIBE || j->qos == 1u) && j->packet_id == packet_id;
+}
+
+/** Next packet identifier not held by a publish, subscribe or unsubscribe awaiting its
+ * acknowledgement. */
 static uint16_t next_packet_id(mqtt_connection *c)
 {
     for (;;)
@@ -437,31 +474,66 @@ static uint16_t next_packet_id(mqtt_connection *c)
         c->next_packet_id = (uint16_t)(c->next_packet_id + 1u);
         if (c->next_packet_id == 0)
             continue;
-        bool used = false;
+        bool used = mqtt_subs_packet_id_used(c, c->next_packet_id);
         for (size_t i = 0; i < MQTT_JOBS_PER_CONNECTION && !used; ++i)
-        {
-            const mqtt_job *j = &c->jobs[i];
-            used = atomic_load_explicit(&j->state, memory_order_acquire) == MQTT_JOB_SENT &&
-                   j->qos == 1u && j->packet_id == c->next_packet_id;
-        }
+            used = job_holds_packet_id(&c->jobs[i], c->next_packet_id);
         if (!used)
             return c->next_packet_id;
     }
 }
 
-/** A PUBACK ends the QoS 1 job waiting for that packet identifier. */
-static void handle_puback(mqtt_connection *c, uint16_t packet_id)
+/** The job of `kind` waiting for `packet_id`'s acknowledgement, or NULL. */
+static mqtt_job *job_awaiting(mqtt_connection *c, mqtt_job_kind kind, uint16_t packet_id)
 {
     for (size_t i = 0; i < MQTT_JOBS_PER_CONNECTION; ++i)
     {
         mqtt_job *j = &c->jobs[i];
-        if (atomic_load_explicit(&j->state, memory_order_acquire) == MQTT_JOB_SENT &&
-            j->qos == 1u && j->packet_id == packet_id)
-        {
-            finish_job(c, j, MQTT_JOB_DONE, OPENPLC_MQTT_ERR_OK);
-            return;
-        }
+        if (j->kind == kind && job_holds_packet_id(j, packet_id))
+            return j;
     }
+    return NULL;
+}
+
+/** A PUBACK ends the QoS 1 publish waiting for that packet identifier. */
+static void handle_puback(mqtt_connection *c, uint16_t packet_id)
+{
+    mqtt_job *j = job_awaiting(c, MQTT_JOB_PUBLISH, packet_id);
+    if (j != NULL)
+        finish_job(c, j, MQTT_JOB_DONE, OPENPLC_MQTT_ERR_OK);
+}
+
+/** An UNSUBACK ends the unsubscribe waiting for that packet identifier and the subscriptions it
+ * drops. */
+static void handle_unsuback(mqtt_connection *c, uint16_t packet_id)
+{
+    mqtt_job *j = job_awaiting(c, MQTT_JOB_UNSUBSCRIBE, packet_id);
+    if (j == NULL)
+        return;
+    mqtt_subs_on_unsuback(c, j->topic, j->topic_len);
+    finish_job(c, j, MQTT_JOB_DONE, OPENPLC_MQTT_ERR_OK);
+}
+
+/** True when the outgoing buffer has room for a PUBACK beside the control reserve. */
+static bool puback_fits(mqtt_connection *c)
+{
+    return out_room(c) >= 4u + MQTT_CONTROL_RESERVE_BYTES;
+}
+
+/** Queues the PUBACK of a received QoS 1 publish; the caller checked puback_fits(). */
+static void queue_puback(mqtt_connection *c, uint16_t packet_id)
+{
+    MQTTFixedBuffer_t buf = {c->out + c->out_tail, 4u};
+    if (MQTT_SerializeAck(&buf, MQTT_PACKET_TYPE_PUBACK, packet_id) != MQTTSuccess)
+        return;
+    c->out_tail += 4u;
+    c->out_queued_total += 4u;
+}
+
+/** Drops the first `n` buffered bytes. */
+static void consume_in(mqtt_connection *c, size_t n)
+{
+    memmove(c->in, c->in + n, c->in_len - n);
+    c->in_len -= n;
 }
 
 /** Result of reading the socket. */
@@ -472,93 +544,262 @@ typedef enum read_result
     READ_VIOLATION
 } read_result;
 
-/** Handles one complete packet; CONNACK is taken only while connecting. */
-static read_result handle_packet(mqtt_connection *c, MQTTPacketInfo_t *pkt, uint64_t now)
+/** Result of handling the packet at the start of the incoming buffer. */
+typedef enum packet_result
+{
+    PACKET_DONE,
+    PACKET_PARTIAL,
+    PACKET_WAIT,
+    PACKET_STALL,
+    PACKET_VIOLATION
+} packet_result;
+
+/**
+ * Handles a PUBLISH from the broker, whole or, when larger than the incoming
+ * buffer, from its first bytes. Bounds are checked before coreMQTT reads the
+ * topic and packet identifier; the payload of a larger packet is dropped unread.
+ *
+ * @param buffered Bytes after the fixed header in the buffer, at most the remaining length.
+ * @param consumed Receives the bytes to drop from the buffer on DONE and PARTIAL.
+ * @return DONE when the packet was handled whole; PARTIAL when the rest of it is
+ *         to be dropped; WAIT for more bytes; STALL when no PUBACK fits yet;
+ *         VIOLATION when it breaks the protocol.
+ */
+static packet_result handle_publish(mqtt_connection *c, MQTTPacketInfo_t *pkt, size_t buffered,
+                                    size_t *consumed)
+{
+    uint8_t flags    = (uint8_t)(pkt->type & 0x0Fu);
+    uint8_t qos      = (uint8_t)((flags >> 1) & 0x03u);
+    size_t id_len    = qos == 1u ? 2u : 0u;
+    size_t remaining = pkt->remainingLength;
+    bool whole       = buffered == remaining;
+    if (qos > 1u || (qos == 0u && (flags & 0x08u) != 0))
+        return PACKET_VIOLATION;
+    if (qos == 1u && !puback_fits(c))
+        return PACKET_STALL;
+    if (!whole)
+    {
+        if (buffered < 2u)
+            return PACKET_WAIT;
+        size_t topic_len = ((size_t)pkt->pRemainingData[0] << 8) | pkt->pRemainingData[1];
+        size_t head      = 2u + topic_len + id_len;
+        if (head > remaining)
+            return PACKET_VIOLATION;
+        if (pkt->headerLength + head > MQTT_IN_BUFFER_BYTES)
+        {
+            *consumed       = pkt->headerLength + 2u;
+            c->in_skip      = topic_len;
+            c->in_skip_id   = qos == 1u;
+            c->in_skip_tail = remaining - head;
+            return PACKET_PARTIAL;
+        }
+        if (buffered < head)
+            return PACKET_WAIT;
+    }
+
+    uint16_t packet_id = 0;
+    MQTTPublishInfo_t info;
+    memset(&info, 0, sizeof info);
+    if (MQTT_DeserializePublish(pkt, &packet_id, &info) != MQTTSuccess)
+        return PACKET_VIOLATION;
+    if (!mqtt_topic_name_valid(info.pTopicName, info.topicNameLength))
+        return PACKET_VIOLATION;
+    if (info.topicNameLength <= MQTT_MAX_STRING_BYTES)
+    {
+        if (info.payloadLength > MQTT_MAX_PAYLOAD_BYTES)
+            mqtt_subs_refuse_too_long(c, info.pTopicName, info.topicNameLength);
+        else
+            mqtt_subs_deliver(c, info.pTopicName, info.topicNameLength,
+                              (const uint8_t *)info.pPayload, info.payloadLength);
+    }
+    if (qos == 1u)
+        queue_puback(c, packet_id);
+    *consumed = pkt->headerLength + buffered;
+    if (whole)
+        return PACKET_DONE;
+    c->in_skip = remaining - buffered;
+    return PACKET_PARTIAL;
+}
+
+/** Handles the packet at the start of the buffer; CONNACK is taken only while connecting. */
+static packet_result handle_packet(mqtt_connection *c, MQTTPacketInfo_t *pkt, size_t buffered,
+                                   size_t *consumed, uint64_t now)
 {
     uint16_t packet_id   = 0;
     bool session_present = false;
     uint8_t type         = pkt->type;
+    if ((type & 0xF0u) == MQTT_PACKET_TYPE_PUBLISH && c->phase == MQTT_PHASE_CONNECTED)
+        return handle_publish(c, pkt, buffered, consumed);
+    if (buffered < pkt->remainingLength)
+        return PACKET_VIOLATION;
+    *consumed = pkt->headerLength + pkt->remainingLength;
     if (type == MQTT_PACKET_TYPE_CONNACK && c->phase == MQTT_PHASE_MQTT_CONNECTING)
     {
         MQTTStatus_t st = MQTT_DeserializeAck(pkt, &packet_id, &session_present);
         if (st == MQTTSuccess)
         {
             enter_connected(c, now);
-            return READ_OK;
+            return PACKET_DONE;
         }
         if (st == MQTTServerRefused && pkt->remainingLength == 2u)
         {
             fail_connection(c, connack_error(pkt->pRemainingData[1]), now);
-            return READ_OK;
+            return PACKET_DONE;
         }
-        return READ_VIOLATION;
+        return PACKET_VIOLATION;
     }
     if (c->phase != MQTT_PHASE_CONNECTED)
-        return READ_VIOLATION;
-    if (type == MQTT_PACKET_TYPE_PUBACK)
+        return PACKET_VIOLATION;
+    MQTTStatus_t st = MQTT_DeserializeAck(pkt, &packet_id, &session_present);
+    switch (type)
     {
-        if (MQTT_DeserializeAck(pkt, &packet_id, &session_present) != MQTTSuccess)
-            return READ_VIOLATION;
+    case MQTT_PACKET_TYPE_PUBACK:
+        if (st != MQTTSuccess)
+            return PACKET_VIOLATION;
         handle_puback(c, packet_id);
-        return READ_OK;
-    }
-    if (type == MQTT_PACKET_TYPE_PINGRESP)
-    {
-        if (MQTT_DeserializeAck(pkt, &packet_id, &session_present) != MQTTSuccess)
-            return READ_VIOLATION;
+        return PACKET_DONE;
+    case MQTT_PACKET_TYPE_SUBACK:
+        if ((st != MQTTSuccess && st != MQTTServerRefused) || pkt->remainingLength != 3u ||
+            !mqtt_subs_on_suback(c, packet_id, pkt->pRemainingData[2]))
+            return PACKET_VIOLATION;
+        return PACKET_DONE;
+    case MQTT_PACKET_TYPE_UNSUBACK:
+        if (st != MQTTSuccess)
+            return PACKET_VIOLATION;
+        handle_unsuback(c, packet_id);
+        return PACKET_DONE;
+    case MQTT_PACKET_TYPE_PINGRESP:
+        if (st != MQTTSuccess)
+            return PACKET_VIOLATION;
         c->ping_pending = false;
-        return READ_OK;
+        return PACKET_DONE;
+    default:
+        return PACKET_VIOLATION;
     }
-    return READ_VIOLATION;
 }
 
-/** Splits the buffered bytes into packets and handles each complete one. */
-static read_result parse_incoming(mqtt_connection *c, uint64_t now)
+/**
+ * Drops the bytes left of a PUBLISH larger than the incoming buffer, reading its
+ * packet identifier on the way when its topic was too long to buffer.
+ *
+ * @return DONE once the packet is dropped whole, WAIT for more bytes, STALL
+ *         when no PUBACK fits yet, VIOLATION for a packet identifier 0.
+ */
+static packet_result skip_incoming(mqtt_connection *c)
 {
-    while (c->in_len > 0)
+    for (;;)
     {
-        MQTTPacketInfo_t pkt;
-        memset(&pkt, 0, sizeof pkt);
-        size_t available = c->in_len;
-        MQTTStatus_t st  = MQTT_ProcessIncomingPacketTypeAndLength(c->in, &available, &pkt);
-        if (st == MQTTNeedMoreBytes || st == MQTTNoDataAvailable)
-            return READ_OK;
-        if (st != MQTTSuccess)
-            return READ_VIOLATION;
-        size_t total = pkt.headerLength + pkt.remainingLength;
-        if (total > MQTT_IN_BUFFER_BYTES)
-            return READ_VIOLATION;
-        if (total > c->in_len)
-            return READ_OK;
-        pkt.pRemainingData = c->in + pkt.headerLength;
-        read_result r      = handle_packet(c, &pkt, now);
-        if (r != READ_OK || c->phase == MQTT_PHASE_WAIT_RETRY)
-            return r;
-        memmove(c->in, c->in + total, c->in_len - total);
-        c->in_len -= total;
+        if (c->in_skip > 0)
+        {
+            size_t n = c->in_skip < c->in_len ? c->in_skip : c->in_len;
+            consume_in(c, n);
+            c->in_skip -= n;
+            if (c->in_skip > 0)
+                return PACKET_WAIT;
+        }
+        if (!c->in_skip_id)
+            return PACKET_DONE;
+        if (c->in_len < 2u)
+            return PACKET_WAIT;
+        if (!puback_fits(c))
+            return PACKET_STALL;
+        uint16_t packet_id = (uint16_t)(((unsigned)c->in[0] << 8) | c->in[1]);
+        if (packet_id == 0)
+            return PACKET_VIOLATION;
+        consume_in(c, 2u);
+        queue_puback(c, packet_id);
+        c->in_skip_id   = false;
+        c->in_skip      = c->in_skip_tail;
+        c->in_skip_tail = 0;
     }
+}
+
+/**
+ * Handles the buffered packets, at most MQTT_RECEIVE_BOUND per service
+ * iteration counted in `handled`; `stop` is set when the bound is reached or a
+ * PUBACK does not fit, so the caller reads no more this iteration.
+ */
+static read_result parse_incoming(mqtt_connection *c, uint64_t now, int *handled, bool *stop)
+{
+    while (*handled < MQTT_RECEIVE_BOUND)
+    {
+        packet_result r;
+        size_t consumed = 0;
+        if (c->in_skip > 0 || c->in_skip_id)
+        {
+            r = skip_incoming(c);
+        }
+        else
+        {
+            if (c->in_len == 0)
+                return READ_OK;
+            MQTTPacketInfo_t pkt;
+            memset(&pkt, 0, sizeof pkt);
+            size_t available = c->in_len;
+            MQTTStatus_t st  = MQTT_ProcessIncomingPacketTypeAndLength(c->in, &available, &pkt);
+            if (st == MQTTNeedMoreBytes || st == MQTTNoDataAvailable)
+                return READ_OK;
+            if (st != MQTTSuccess)
+                return READ_VIOLATION;
+            size_t total = pkt.headerLength + pkt.remainingLength;
+            if (total > c->in_len && total <= MQTT_IN_BUFFER_BYTES)
+                return READ_OK;
+            if (total > c->in_len && (pkt.type & 0xF0u) != MQTT_PACKET_TYPE_PUBLISH)
+                return READ_VIOLATION;
+            size_t buffered    = (total > c->in_len ? c->in_len : total) - pkt.headerLength;
+            pkt.pRemainingData = c->in + pkt.headerLength;
+            r                  = handle_packet(c, &pkt, buffered, &consumed, now);
+            if (c->phase == MQTT_PHASE_WAIT_RETRY)
+                return READ_OK;
+            if (r == PACKET_DONE || r == PACKET_PARTIAL)
+                consume_in(c, consumed);
+        }
+        switch (r)
+        {
+        case PACKET_DONE:
+            (*handled)++;
+            break;
+        case PACKET_PARTIAL:
+            break;
+        case PACKET_WAIT:
+            return READ_OK;
+        case PACKET_STALL:
+            *stop = true;
+            return READ_OK;
+        case PACKET_VIOLATION:
+            return READ_VIOLATION;
+        }
+    }
+    *stop = true;
     return READ_OK;
 }
 
-/** Reads what the socket has and handles the complete packets. */
+/**
+ * Reads what the socket has and handles the packets, within the receive bound.
+ * The broker ending its side of the stream in the middle of a packet is a
+ * protocol violation; at a packet boundary, or by a reset, it is a loss.
+ */
 static read_result read_incoming(mqtt_connection *c, uint64_t now)
 {
-    for (int round = 0; round < 8; ++round)
+    int handled = 0;
+    for (int round = 0;; ++round)
     {
+        bool stop     = false;
+        read_result r = parse_incoming(c, now, &handled, &stop);
+        if (r != READ_OK || stop || round == 8 || c->phase == MQTT_PHASE_WAIT_RETRY)
+            return r;
         if (c->in_len == MQTT_IN_BUFFER_BYTES)
             return READ_VIOLATION;
         ssize_t n =
             c->conn.transport->recv(&c->conn, c->in + c->in_len, MQTT_IN_BUFFER_BYTES - c->in_len);
+        if (n == NETSVC_IO_CLOSED)
+            return c->in_len > 0 || c->in_skip > 0 || c->in_skip_id ? READ_VIOLATION : READ_LOST;
         if (n < 0)
             return READ_LOST;
         if (n == 0)
             return READ_OK;
         c->in_len += (size_t)n;
-        read_result r = parse_incoming(c, now);
-        if (r != READ_OK || c->phase == MQTT_PHASE_WAIT_RETRY)
-            return r;
     }
-    return READ_OK;
 }
 
 /** Waits for the CONNACK within the attempt's deadline; a close, reset or timeout before it is
@@ -600,56 +841,143 @@ static mqtt_job *oldest_queued(mqtt_connection *c)
     return oldest;
 }
 
-/** Serializes queued publishes, oldest first, while the outgoing buffer has room for them. */
-static void start_queued_jobs(mqtt_connection *c)
+/** Result of serializing one request into the outgoing buffer. */
+typedef enum send_result
 {
-    for (mqtt_job *j = oldest_queued(c); j != NULL; j = oldest_queued(c))
+    SEND_QUEUED,
+    SEND_NO_ROOM,
+    SEND_FAILED
+} send_result;
+
+/** Serializes a publish job, taking a packet identifier at QoS 1 (0 at QoS 0); `size` receives
+ * its length. */
+static send_result serialize_publish(mqtt_connection *c, const mqtt_job *j, uint16_t *packet_id,
+                                     size_t *size)
+{
+    MQTTPublishInfo_t info;
+    memset(&info, 0, sizeof info);
+    info.qos             = j->qos == 1u ? MQTTQoS1 : MQTTQoS0;
+    info.retain          = j->retain;
+    info.pTopicName      = j->topic;
+    info.topicNameLength = j->topic_len;
+    info.pPayload        = j->payload;
+    info.payloadLength   = j->payload_len;
+    size_t remaining     = 0;
+    if (MQTT_GetPublishPacketSize(&info, &remaining, size) != MQTTSuccess)
+        return SEND_FAILED;
+    if (*size + MQTT_CONTROL_RESERVE_BYTES > out_room(c))
+        return SEND_NO_ROOM;
+    *packet_id            = j->qos == 1u ? next_packet_id(c) : 0u;
+    MQTTFixedBuffer_t buf = {c->out + c->out_tail, MQTT_OUT_BUFFER_BYTES - c->out_tail};
+    if (MQTT_SerializePublish(&info, *packet_id, remaining, &buf) != MQTTSuccess)
+        return SEND_FAILED;
+    return SEND_QUEUED;
+}
+
+/** Serializes SUBSCRIBE, or UNSUBSCRIBE when `unsubscribe`, for one filter with a new packet
+ * identifier. */
+static send_result serialize_filter(mqtt_connection *c, bool unsubscribe, const char *filter,
+                                    uint16_t filter_len, uint8_t qos, uint16_t *packet_id,
+                                    size_t *size)
+{
+    MQTTSubscribeInfo_t info;
+    memset(&info, 0, sizeof info);
+    info.qos               = qos == 1u ? MQTTQoS1 : MQTTQoS0;
+    info.pTopicFilter      = filter;
+    info.topicFilterLength = filter_len;
+    size_t remaining       = 0;
+    MQTTStatus_t st        = unsubscribe ? MQTT_GetUnsubscribePacketSize(&info, 1, &remaining, size)
+                                         : MQTT_GetSubscribePacketSize(&info, 1, &remaining, size);
+    if (st != MQTTSuccess)
+        return SEND_FAILED;
+    if (*size + MQTT_CONTROL_RESERVE_BYTES > out_room(c))
+        return SEND_NO_ROOM;
+    *packet_id            = next_packet_id(c);
+    MQTTFixedBuffer_t buf = {c->out + c->out_tail, MQTT_OUT_BUFFER_BYTES - c->out_tail};
+    st = unsubscribe ? MQTT_SerializeUnsubscribe(&info, 1, *packet_id, remaining, &buf)
+                     : MQTT_SerializeSubscribe(&info, 1, *packet_id, remaining, &buf);
+    return st == MQTTSuccess ? SEND_QUEUED : SEND_FAILED;
+}
+
+/** Sends one queued publish or unsubscribe job; false when it waits for room. */
+static bool send_job(mqtt_connection *c, mqtt_job *j)
+{
+    uint16_t packet_id = 0;
+    size_t size        = 0;
+    send_result r      = j->kind == MQTT_JOB_UNSUBSCRIBE
+                             ? serialize_filter(c, true, j->topic, j->topic_len, 0, &packet_id, &size)
+                             : serialize_publish(c, j, &packet_id, &size);
+    if (r == SEND_NO_ROOM)
+        return false;
+    if (r == SEND_FAILED)
     {
-        MQTTPublishInfo_t info;
-        memset(&info, 0, sizeof info);
-        info.qos             = j->qos == 1u ? MQTTQoS1 : MQTTQoS0;
-        info.retain          = j->retain;
-        info.pTopicName      = j->topic;
-        info.topicNameLength = j->topic_len;
-        info.pPayload        = j->payload;
-        info.payloadLength   = j->payload_len;
-        size_t remaining     = 0;
-        size_t size          = 0;
-        if (MQTT_GetPublishPacketSize(&info, &remaining, &size) != MQTTSuccess)
-        {
-            finish_job(c, j, MQTT_JOB_FAILED, OPENPLC_MQTT_ERR_INVALID_INPUT);
-            continue;
-        }
-        if (size + MQTT_CONTROL_RESERVE_BYTES > out_room(c))
+        finish_job(c, j, MQTT_JOB_FAILED, OPENPLC_MQTT_ERR_INVALID_INPUT);
+        return true;
+    }
+    c->out_tail += size;
+    c->out_queued_total += size;
+    j->packet_id  = packet_id;
+    j->flush_mark = c->out_queued_total;
+    atomic_store_explicit(&j->state, MQTT_JOB_SENT, memory_order_release);
+    return true;
+}
+
+/** Sends SUBSCRIBE for a queued or restored subscription; false when it waits for room. */
+static bool send_subscribe(mqtt_connection *c, mqtt_subscription *s, uint64_t now)
+{
+    uint16_t packet_id = 0;
+    size_t size        = 0;
+    send_result r = serialize_filter(c, false, s->filter, s->filter_len, s->qos, &packet_id, &size);
+    if (r == SEND_NO_ROOM)
+        return false;
+    if (r == SEND_FAILED)
+    {
+        mqtt_subs_end(c, s, OPENPLC_MQTT_ERR_INVALID_INPUT);
+        return true;
+    }
+    c->out_tail += size;
+    c->out_queued_total += size;
+    mqtt_subs_sent(s, packet_id, now);
+    return true;
+}
+
+/**
+ * Sends what waits, while the outgoing buffer has room: subscriptions to
+ * restore first, then the program's publishes, subscribes and unsubscribes in
+ * the order they were started.
+ */
+static void start_queued_requests(mqtt_connection *c, uint64_t now)
+{
+    for (;;)
+    {
+        mqtt_subscription *s = mqtt_subs_next_to_send(c);
+        mqtt_job *j          = oldest_queued(c);
+        bool sub_first       = s != NULL && (j == NULL ||
+                                       atomic_load_explicit(&s->state, memory_order_acquire) ==
+                                           MQTT_SUB_RESTORE ||
+                                       (int32_t)(s->order - j->order) < 0);
+        bool sent            = sub_first ? send_subscribe(c, s, now) : j != NULL && send_job(c, j);
+        if (!sent)
             return;
-        uint16_t packet_id    = j->qos == 1u ? next_packet_id(c) : 0u;
-        MQTTFixedBuffer_t buf = {c->out + c->out_tail, MQTT_OUT_BUFFER_BYTES - c->out_tail};
-        if (MQTT_SerializePublish(&info, packet_id, remaining, &buf) != MQTTSuccess)
-        {
-            finish_job(c, j, MQTT_JOB_FAILED, OPENPLC_MQTT_ERR_INVALID_INPUT);
-            continue;
-        }
-        c->out_tail += size;
-        c->out_queued_total += size;
-        j->packet_id  = packet_id;
-        j->flush_mark = c->out_queued_total;
-        atomic_store_explicit(&j->state, MQTT_JOB_SENT, memory_order_release);
     }
 }
 
-/** Ends QoS 0 jobs once written to the socket, and jobs past the acknowledgement timeout. */
+/** Ends QoS 0 publishes once written to the socket, and requests past the acknowledgement timeout.
+ */
 static void settle_jobs(mqtt_connection *c, uint64_t now)
 {
     for (size_t i = 0; i < MQTT_JOBS_PER_CONNECTION; ++i)
     {
         mqtt_job *j = &c->jobs[i];
         int s       = atomic_load_explicit(&j->state, memory_order_acquire);
-        if (s == MQTT_JOB_SENT && j->qos == 0u && c->out_flushed_total >= j->flush_mark)
+        if (s == MQTT_JOB_SENT && j->kind == MQTT_JOB_PUBLISH && j->qos == 0u &&
+            c->out_flushed_total >= j->flush_mark)
             finish_job(c, j, MQTT_JOB_DONE, OPENPLC_MQTT_ERR_OK);
         else if ((s == MQTT_JOB_QUEUED || s == MQTT_JOB_SENT) && now >= j->start_ms &&
                  now - j->start_ms >= MQTT_ACK_TIMEOUT_MS)
             finish_job(c, j, MQTT_JOB_FAILED, OPENPLC_MQTT_ERR_ACK_TIMEOUT);
     }
+    mqtt_subs_settle(c, now);
 }
 
 /** Sends PINGREQ after a keep-alive period without sending; the connection is lost when no PINGRESP
@@ -683,7 +1011,7 @@ static void step_connected(mqtt_connection *c, uint64_t now)
         fail_connection(c, OPENPLC_MQTT_ERR_PROTOCOL_VIOLATION, now);
         return;
     }
-    start_queued_jobs(c);
+    start_queued_requests(c, now);
     if (!keep_alive(c, now) || flush_out(c, now) != 0)
     {
         fail_connection(c, OPENPLC_MQTT_ERR_CONNECTION_LOST, now);
@@ -723,23 +1051,23 @@ void mqtt_session_step(mqtt_connection *c, short revents, uint64_t now)
     switch (c->phase)
     {
     case MQTT_PHASE_CONFIG_ERROR:
-        fail_pending_jobs(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+        fail_pending_requests(c);
         break;
     case MQTT_PHASE_WAIT_RETRY:
-        fail_pending_jobs(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+        fail_pending_requests(c);
         if (now >= c->retry_at_ms)
             begin_attempt(c, now);
         break;
     case MQTT_PHASE_RESOLVING:
-        fail_pending_jobs(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+        fail_pending_requests(c);
         step_resolving(c, now);
         break;
     case MQTT_PHASE_TCP_CONNECTING:
-        fail_pending_jobs(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+        fail_pending_requests(c);
         step_tcp_connecting(c, revents, now);
         break;
     case MQTT_PHASE_MQTT_CONNECTING:
-        fail_pending_jobs(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+        fail_pending_requests(c);
         step_mqtt_connecting(c, now);
         break;
     case MQTT_PHASE_CONNECTED:
@@ -773,6 +1101,7 @@ void mqtt_session_close(mqtt_connection *c, const char *why)
     drop_socket(c);
     netsvc_resolve_reset(&c->resolve);
     fail_pending_jobs(c, OPENPLC_MQTT_ERR_CONNECTION_LOST);
+    mqtt_subs_close(c);
     netsvc_secure_zero(c->cfg.password, sizeof c->cfg.password);
     netsvc_secure_zero(c->cfg.username, sizeof c->cfg.username);
     c->cfg.password_len = 0;

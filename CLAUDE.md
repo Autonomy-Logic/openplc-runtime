@@ -87,6 +87,8 @@ ceedling gcov:all
 # Runtime C++ that Ceedling does not reach (tests/host/test_*.cpp listed in its TESTS array, C++17);
 # needs python3 and the Python 3 dev headers (Python.h, via plugin_driver.h)
 ./tests/host/run.sh
+# The same tests under AddressSanitizer and UndefinedBehaviorSanitizer; any report fails the test
+./tests/host/run.sh --sanitize
 
 # Image: static checks of the Dockerfile and the install.sh default (no Docker); --build also builds the
 # image for the host, checks its layers, then TLS, upload refusals, plugin start and OPC-UA profiles on a
