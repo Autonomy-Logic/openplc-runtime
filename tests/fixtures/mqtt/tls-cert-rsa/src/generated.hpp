@@ -60,6 +60,12 @@ namespace strucpp {
 // Library: MQTT
 class MQTT_CLIENT;
 class MQTT_PUBLISH;
+struct MQTT_CONNECTION {
+    IEC_USINT SLOT{};
+};
+
+using IEC_MQTT_CONNECTION = MQTT_CONNECTION;
+
 class MQTT_CLIENT {
 public:
     // Inputs
@@ -84,6 +90,7 @@ public:
     IEC_BOOL BUSY;
     IEC_BOOL ERROR;
     IEC_DINT ERROR_ID;
+    MQTT_CONNECTION CONNECTION;
     // Local variables
     IEC_USINT SLOT;
 
@@ -101,9 +108,8 @@ public:
 
 class MQTT_PUBLISH {
 public:
-    // In-Out
-    MQTT_CLIENT CLIENT;
     // Inputs
+    MQTT_CONNECTION CLIENT;
     IEC_BOOL EXECUTE;
     IECStringVar<254> TOPIC;
     IECStringVar<1024> PAYLOAD;

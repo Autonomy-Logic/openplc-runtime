@@ -36,14 +36,13 @@ void Program_MAIN::run() {
             REPORT = true;
         }
     }
-    REP.CLIENT = REPORTER;
+    REP.CLIENT = REPORTER.CONNECTION;
     REP.EXECUTE = REPORT;
     REP.TOPIC = "plant/tls/tls-cert-rsa";
     REP.PAYLOAD = REPORT_TEXT;
     REP.QOS = 1;
     REP();
     REP.ENO = true;
-    REPORTER = REP.CLIENT;
     if (iec_bool_and(REPORT, (iec_bool_or(REP.DONE, REP.ERROR)))) {
         REPORTED = REP.DONE;
         REPORT = false;

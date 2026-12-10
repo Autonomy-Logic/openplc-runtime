@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "md5": "a15799fe3ffdef2a5a4e23d49f954b76",
+  "md5": "de751c3717a4d56a69741cf8c51c4f63",
   "typeTags": {
     "BOOL": 0,
     "SINT": 1,
@@ -27,7 +27,7 @@
   "arrays": [
     {
       "index": 0,
-      "count": 72
+      "count": 55
     }
   ],
   "leaves": [
@@ -174,363 +174,244 @@
     {
       "arrayIdx": 0,
       "elemIdx": 20,
+      "path": "INSTANCE0.CLIENT.CONNECTION.SLOT",
+      "type": "USINT",
+      "size": 1
+    },
+    {
+      "arrayIdx": 0,
+      "elemIdx": 21,
       "path": "INSTANCE0.REPORTER.ENABLE",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 21,
+      "elemIdx": 22,
       "path": "INSTANCE0.REPORTER.BROKER",
       "type": "STRING",
       "size": 127
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 22,
+      "elemIdx": 23,
       "path": "INSTANCE0.REPORTER.PORT",
       "type": "UINT",
       "size": 2
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 23,
+      "elemIdx": 24,
       "path": "INSTANCE0.REPORTER.CLIENT_ID",
       "type": "STRING",
       "size": 127
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 24,
+      "elemIdx": 25,
       "path": "INSTANCE0.REPORTER.USERNAME",
       "type": "STRING",
       "size": 127
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 25,
+      "elemIdx": 26,
       "path": "INSTANCE0.REPORTER.PASSWORD",
       "type": "STRING",
       "size": 127
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 26,
+      "elemIdx": 27,
       "path": "INSTANCE0.REPORTER.TLS",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 27,
+      "elemIdx": 28,
       "path": "INSTANCE0.REPORTER.CA_CERT",
       "type": "STRING",
       "size": 127
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 28,
+      "elemIdx": 29,
       "path": "INSTANCE0.REPORTER.CLIENT_CERT",
       "type": "STRING",
       "size": 127
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 29,
+      "elemIdx": 30,
       "path": "INSTANCE0.REPORTER.CLIENT_KEY",
       "type": "STRING",
       "size": 127
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 30,
+      "elemIdx": 31,
       "path": "INSTANCE0.REPORTER.KEEP_ALIVE",
       "type": "TIME",
       "size": 8
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 31,
+      "elemIdx": 32,
       "path": "INSTANCE0.REPORTER.CONNECT_TIMEOUT",
       "type": "TIME",
       "size": 8
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 32,
+      "elemIdx": 33,
       "path": "INSTANCE0.REPORTER.WILL_TOPIC",
       "type": "STRING",
       "size": 127
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 33,
+      "elemIdx": 34,
       "path": "INSTANCE0.REPORTER.WILL_PAYLOAD",
       "type": "STRING",
       "size": 127
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 34,
+      "elemIdx": 35,
       "path": "INSTANCE0.REPORTER.WILL_QOS",
       "type": "USINT",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 35,
+      "elemIdx": 36,
       "path": "INSTANCE0.REPORTER.WILL_RETAIN",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 36,
+      "elemIdx": 37,
       "path": "INSTANCE0.REPORTER.CONNECTED",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 37,
+      "elemIdx": 38,
       "path": "INSTANCE0.REPORTER.BUSY",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 38,
+      "elemIdx": 39,
       "path": "INSTANCE0.REPORTER.ERROR",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 39,
+      "elemIdx": 40,
       "path": "INSTANCE0.REPORTER.ERROR_ID",
       "type": "DINT",
       "size": 4
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 40,
+      "elemIdx": 41,
+      "path": "INSTANCE0.REPORTER.CONNECTION.SLOT",
+      "type": "USINT",
+      "size": 1
+    },
+    {
+      "arrayIdx": 0,
+      "elemIdx": 42,
+      "path": "INSTANCE0.REP.CLIENT.SLOT",
+      "type": "USINT",
+      "size": 1
+    },
+    {
+      "arrayIdx": 0,
+      "elemIdx": 43,
       "path": "INSTANCE0.REP.EXECUTE",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 41,
+      "elemIdx": 44,
       "path": "INSTANCE0.REP.TOPIC",
       "type": "STRING",
       "size": 127
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 42,
+      "elemIdx": 45,
       "path": "INSTANCE0.REP.PAYLOAD",
       "type": "STRING",
       "size": 127
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 43,
+      "elemIdx": 46,
       "path": "INSTANCE0.REP.QOS",
       "type": "USINT",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 44,
+      "elemIdx": 47,
       "path": "INSTANCE0.REP.RETAIN_FLAG",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 45,
+      "elemIdx": 48,
       "path": "INSTANCE0.REP.DONE",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 46,
+      "elemIdx": 49,
       "path": "INSTANCE0.REP.BUSY",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 47,
+      "elemIdx": 50,
       "path": "INSTANCE0.REP.ERROR",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 48,
+      "elemIdx": 51,
       "path": "INSTANCE0.REP.ERROR_ID",
       "type": "DINT",
       "size": 4
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 49,
-      "path": "INSTANCE0.REP.CLIENT.ENABLE",
-      "type": "BOOL",
-      "size": 1
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 50,
-      "path": "INSTANCE0.REP.CLIENT.BROKER",
-      "type": "STRING",
-      "size": 127
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 51,
-      "path": "INSTANCE0.REP.CLIENT.PORT",
-      "type": "UINT",
-      "size": 2
-    },
-    {
-      "arrayIdx": 0,
       "elemIdx": 52,
-      "path": "INSTANCE0.REP.CLIENT.CLIENT_ID",
-      "type": "STRING",
-      "size": 127
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 53,
-      "path": "INSTANCE0.REP.CLIENT.USERNAME",
-      "type": "STRING",
-      "size": 127
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 54,
-      "path": "INSTANCE0.REP.CLIENT.PASSWORD",
-      "type": "STRING",
-      "size": 127
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 55,
-      "path": "INSTANCE0.REP.CLIENT.TLS",
-      "type": "BOOL",
-      "size": 1
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 56,
-      "path": "INSTANCE0.REP.CLIENT.CA_CERT",
-      "type": "STRING",
-      "size": 127
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 57,
-      "path": "INSTANCE0.REP.CLIENT.CLIENT_CERT",
-      "type": "STRING",
-      "size": 127
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 58,
-      "path": "INSTANCE0.REP.CLIENT.CLIENT_KEY",
-      "type": "STRING",
-      "size": 127
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 59,
-      "path": "INSTANCE0.REP.CLIENT.KEEP_ALIVE",
-      "type": "TIME",
-      "size": 8
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 60,
-      "path": "INSTANCE0.REP.CLIENT.CONNECT_TIMEOUT",
-      "type": "TIME",
-      "size": 8
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 61,
-      "path": "INSTANCE0.REP.CLIENT.WILL_TOPIC",
-      "type": "STRING",
-      "size": 127
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 62,
-      "path": "INSTANCE0.REP.CLIENT.WILL_PAYLOAD",
-      "type": "STRING",
-      "size": 127
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 63,
-      "path": "INSTANCE0.REP.CLIENT.WILL_QOS",
-      "type": "USINT",
-      "size": 1
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 64,
-      "path": "INSTANCE0.REP.CLIENT.WILL_RETAIN",
-      "type": "BOOL",
-      "size": 1
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 65,
-      "path": "INSTANCE0.REP.CLIENT.CONNECTED",
-      "type": "BOOL",
-      "size": 1
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 66,
-      "path": "INSTANCE0.REP.CLIENT.BUSY",
-      "type": "BOOL",
-      "size": 1
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 67,
-      "path": "INSTANCE0.REP.CLIENT.ERROR",
-      "type": "BOOL",
-      "size": 1
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 68,
-      "path": "INSTANCE0.REP.CLIENT.ERROR_ID",
-      "type": "DINT",
-      "size": 4
-    },
-    {
-      "arrayIdx": 0,
-      "elemIdx": 69,
       "path": "INSTANCE0.REPORT",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 70,
+      "elemIdx": 53,
       "path": "INSTANCE0.REPORTED",
       "type": "BOOL",
       "size": 1
     },
     {
       "arrayIdx": 0,
-      "elemIdx": 71,
+      "elemIdx": 54,
       "path": "INSTANCE0.REPORT_TEXT",
       "type": "STRING",
       "size": 127

@@ -21,7 +21,7 @@ PROGRAM main
     END_IF;
   END_IF;
 
-  rep(CLIENT := reporter, EXECUTE := report, TOPIC := 'plant/tls/tls-plant', PAYLOAD := report_text, QOS := 1);
+  rep(CLIENT := reporter.CONNECTION, EXECUTE := report, TOPIC := 'plant/tls/tls-plant', PAYLOAD := report_text, QOS := 1);
 
   IF report AND (rep.DONE OR rep.ERROR) THEN
     reported := rep.DONE;

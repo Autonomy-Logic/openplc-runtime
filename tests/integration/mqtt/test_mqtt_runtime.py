@@ -58,16 +58,28 @@ def test_tc55_one_message_per_rising_edge_payload_unchanged(runtime, broker, sub
     assert fields.get("done") == "1", report
 
 
-def test_tc59_publish_while_not_connected_is_never_sent_later(runtime, broker, subscriber):
-    """TC59 / AC15 b4: "p1" published while the broker is down reports NOT_CONNECTED (10) and never reaches a subscriber."""
-    rt = runtime("publish")
-    assert wait_until(lambda: nft_counter("syn_5") > 0, 10), "the client never tried the stopped broker"
-    time.sleep(2)
-
-    block_broker_port()
-    broker.start()
-    sub = subscriber()
-    unblock_broker_port()
+@pytest.mark.parametrize(
+    "variant",
+    [
+        pytest.param("publish", id="broker-stopped-client-wired"),
+        pytest.param("publish-unbound", id="client-connected-client-unbound"),
+    ],
+)
+def test_tc59_publish_while_not_connected_is_never_sent_later(variant, runtime, broker, subscriber):
+    """TC59 / AC15 b4: "p1" published while the broker is down, or with CLIENT left unbound while client1 is
+    connected, reports NOT_CONNECTED (10) and never reaches a subscriber."""
+    if variant == "publish":
+        rt = runtime(variant)
+        assert wait_until(lambda: nft_counter("syn_5") > 0, 10), "the client never tried the stopped broker"
+        time.sleep(2)
+        block_broker_port()
+        broker.start()
+        sub = subscriber()
+        unblock_broker_port()
+    else:
+        broker.start()
+        sub = subscriber()
+        rt = runtime(variant)
     assert broker.wait_connected("line1-plc", 30), broker.log()[-2000:]
     connected_at = time.monotonic()
 

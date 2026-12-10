@@ -13,6 +13,7 @@ Every program from `main.st.in` also calls MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE. 
 | Variant | Broker | Client ID | What the program does | Tests |
 | --- | --- | --- | --- | --- |
 | `publish` | 10.0.0.5 | `line1-plc` | If the client is not connected at scan 50, it publishes "p1" once. 200 scans after connecting, it holds `EXECUTE` for 20 scans with QoS 1 `{"temp":21.5,"run":true}` on `plant/line1/state`. It then reports on `plant/line1/report` (`p1=<code>;busy=<0/1>;done=<0/1>;lost=<n>;lostcode=<code>`), and again 200 scans after each reconnection. It sets `ENABLE` FALSE 6,500 scans after the first connection, or at scan 1,500 if it never connected. | wiring, TC55, TC59, TC67, AC05 b1 |
+| `publish-unbound` | 10.0.0.5 | `line1-plc` | As `publish`, with MQTT_PUBLISH's `CLIENT` left unbound, and "p1" published once the client is connected at scan 50 or later. | TC59 (CLIENT left unbound) |
 | `tc63-ok`, `tc63-drop`, `tc63-silent`, `tc63-dns` | 10.0.0.5, 10.0.0.99, 10.0.0.6, `broker.plant.local` | the variant name | Calls MQTT_CLIENT, and MQTT_PUBLISH QoS 1 with a rising edge every other scan, on every scan. | TC63 |
 | `login-anon`, `login-ok`, `login-wrong` | 10.0.0.5 | the variant name | Anonymous, `plc01` / `Mq-pass-184`, and `plc01` / `wrong-184`. On connecting it publishes `connected` on `plant/login/<variant>`. In `login-wrong`, a second client (`login-report`, `plc01` / `Mq-pass-184`) publishes `err=<ERROR_ID>` once the first reports an error. | TC69, TC73 |
 | `two-clients` | 10.0.0.5 | `prog-a-1`, `prog-a-2` | Holds two connections; once `prog-a-1` connects it subscribes to `plant/+/cmd` at QoS 1. | TC68 (program A) |
@@ -41,7 +42,7 @@ The `src/` folders come from the editor's own CLI, built from the editor worktre
 ```bash
 python3 tests/fixtures/mqtt/make_variants.py
 (cd ../openplc-editor && npm run build:cli:dev)
-for v in publish tc63-ok tc63-drop tc63-silent tc63-dns login-anon login-ok login-wrong two-clients flood subscribe flood-sub program-b \
+for v in publish publish-unbound tc63-ok tc63-drop tc63-silent tc63-dns login-anon login-ok login-wrong two-clients flood subscribe flood-sub program-b \
          tls-public tls-plant tls-sysca tls-rt02 tls-cert-ec tls-cert-rsa; do
   p="$PWD/tests/fixtures/mqtt/$v"
   rm -rf "$p/src" "$p/build"

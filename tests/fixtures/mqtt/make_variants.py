@@ -30,10 +30,13 @@ COMMON = {
     "FLOOD_PAYLOAD": "",
     "SUB_FILTER": "plant/+/cmd",
     "SUB_QOS": "1",
+    "PUB_CLIENT": "CLIENT := client.CONNECTION, ",
+    "P1_CONNECTED": "FALSE",
 }
 
 VARIANTS = {
     "publish": {"MODE": "1", "CLIENT_ID": "line1-plc"},
+    "publish-unbound": {"MODE": "1", "CLIENT_ID": "line1-plc", "PUB_CLIENT": "", "P1_CONNECTED": "TRUE"},
     "tc63-ok": {"MODE": "2", "CLIENT_ID": "tc63-ok", "TOPIC": "plant/tc63/tick"},
     "tc63-drop": {"MODE": "2", "CLIENT_ID": "tc63-drop", "BROKER": "10.0.0.99", "TOPIC": "plant/tc63/tick"},
     "tc63-silent": {"MODE": "2", "CLIENT_ID": "tc63-silent", "BROKER": "10.0.0.6", "TOPIC": "plant/tc63/tick"},

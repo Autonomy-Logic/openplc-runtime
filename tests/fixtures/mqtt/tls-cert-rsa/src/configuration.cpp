@@ -52,6 +52,7 @@ void MQTT_CLIENT::operator()() {
         BUSY = status.busy;
         ERROR = status.error;
         ERROR_ID = (int32_t)status.error_code;
+    CONNECTION.SLOT = SLOT;
 }
 
 MQTT_PUBLISH::MQTT_PUBLISH()

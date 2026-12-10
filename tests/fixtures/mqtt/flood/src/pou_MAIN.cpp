@@ -51,12 +51,12 @@ void Program_MAIN::run() {
     WAS_CONNECTED = CLIENT.CONNECTED;
     if (3 == 1) {
         if (iec_bool_and(STEP == 0, SCANS >= 50)) {
-            if (CLIENT.CONNECTED) {
-                STEP = 2;
-            } else {
+            if (CLIENT.CONNECTED == false) {
                 PAYLOAD = "p1";
                 SEND = true;
                 STEP = 1;
+            } else if (CLIENT.CONNECTED) {
+                STEP = 2;
             }
         } else if (iec_bool_and(STEP == 2, CLIENT.CONNECTED)) {
             TC55_AT = SCANS + 200;
@@ -72,30 +72,27 @@ void Program_MAIN::run() {
         PAYLOAD = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         SEND = !SEND;
     }
-    PUB.CLIENT = CLIENT;
+    PUB.CLIENT = CLIENT.CONNECTION;
     PUB.EXECUTE = SEND;
     PUB.TOPIC = "plant/flood";
     PUB.PAYLOAD = PAYLOAD;
     PUB.QOS = 1;
     PUB();
     PUB.ENO = true;
-    CLIENT = PUB.CLIENT;
     if (iec_bool_and((iec_bool_or(iec_bool_or(3 == 5, 3 == 6), 3 == 7)), CLIENT.CONNECTED)) {
         SUB_GO = true;
     }
-    SUB.CLIENT = CLIENT;
+    SUB.CLIENT = CLIENT.CONNECTION;
     SUB.EXECUTE = SUB_GO;
     SUB.TOPIC_FILTER = "plant/+/cmd";
     SUB.QOS = 1;
     SUB();
     SUB.ENO = true;
-    CLIENT = SUB.CLIENT;
-    UNSUB.CLIENT = CLIENT;
+    UNSUB.CLIENT = CLIENT.CONNECTION;
     UNSUB.EXECUTE = false;
     UNSUB.TOPIC_FILTER = "plant/+/cmd";
     UNSUB();
     UNSUB.ENO = true;
-    CLIENT = UNSUB.CLIENT;
     if (3 == 1) {
         if (iec_bool_and(STEP == 1, (iec_bool_or(PUB.ERROR, PUB.DONE)))) {
             P1_CODE = PUB.ERROR_ID;
@@ -152,14 +149,13 @@ void Program_MAIN::run() {
         REPORT = true;
         LOST_REPORT_AT = SCANS + 100;
     }
-    REP.CLIENT = CLIENT;
+    REP.CLIENT = CLIENT.CONNECTION;
     REP.EXECUTE = REPORT;
     REP.TOPIC = "plant/line1/report";
     REP.PAYLOAD = REPORT_TEXT;
     REP.QOS = 1;
     REP();
     REP.ENO = true;
-    CLIENT = REP.CLIENT;
     if (iec_bool_and(REPORT, (iec_bool_or(REP.DONE, REP.ERROR)))) {
         REPORT = false;
         if (3 == 4) {

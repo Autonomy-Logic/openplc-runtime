@@ -27,6 +27,7 @@ PASSWORD = "Mq-pass-184"
 
 VARIANTS = [
     "publish",
+    "publish-unbound",
     "tc63-ok",
     "tc63-drop",
     "tc63-silent",

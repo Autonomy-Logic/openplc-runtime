@@ -57,12 +57,12 @@ PROGRAM main
 
     IF 4 = 1 THEN
       IF step = 0 AND scans >= 50 THEN
-        IF client.CONNECTED THEN
-          step := 2;
-        ELSE
+        IF client.CONNECTED = FALSE THEN
           payload := 'p1';
           send := TRUE;
           step := 1;
+        ELSIF client.CONNECTED THEN
+          step := 2;
         END_IF;
       ELSIF step = 2 AND client.CONNECTED THEN
         tc55_at := scans + 200;
@@ -79,13 +79,13 @@ PROGRAM main
       send := NOT send;
     END_IF;
 
-    pub(CLIENT := client, EXECUTE := send, TOPIC := 'plant/line1/state', PAYLOAD := payload, QOS := 1);
+    pub(CLIENT := client.CONNECTION, EXECUTE := send, TOPIC := 'plant/line1/state', PAYLOAD := payload, QOS := 1);
 
     IF (4 = 5 OR 4 = 6 OR 4 = 7) AND client.CONNECTED THEN
       sub_go := TRUE;
     END_IF;
-    sub(CLIENT := client, EXECUTE := sub_go, TOPIC_FILTER := 'plant/+/cmd', QOS := 1);
-    unsub(CLIENT := client, EXECUTE := FALSE, TOPIC_FILTER := 'plant/+/cmd');
+    sub(CLIENT := client.CONNECTION, EXECUTE := sub_go, TOPIC_FILTER := 'plant/+/cmd', QOS := 1);
+    unsub(CLIENT := client.CONNECTION, EXECUTE := FALSE, TOPIC_FILTER := 'plant/+/cmd');
 
     IF 4 = 1 THEN
       IF step = 1 AND (pub.ERROR OR pub.DONE) THEN
@@ -144,7 +144,7 @@ PROGRAM main
       lost_report_at := scans + 100;
     END_IF;
 
-    rep(CLIENT := client, EXECUTE := report, TOPIC := 'plant/login/login-anon', PAYLOAD := report_text, QOS := 1);
+    rep(CLIENT := client.CONNECTION, EXECUTE := report, TOPIC := 'plant/login/login-anon', PAYLOAD := report_text, QOS := 1);
 
     IF report AND (rep.DONE OR rep.ERROR) THEN
       report := FALSE;
