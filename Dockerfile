@@ -13,6 +13,16 @@ COPY core/src/drivers/plugins/python/opcua/requirements.txt core/src/drivers/plu
 RUN mkdir webserver && touch webserver/__init__.py && \
     CFLAGS=-g0 ./install.sh --native deps venvs
 
+# Static Go REST server; start_openplc.sh runs it in place of the Python webserver.
+FROM golang:1.26-alpine AS go
+
+WORKDIR /src
+
+COPY openplc-runtime/go.mod openplc-runtime/go.sum ./
+RUN go mod download
+COPY openplc-runtime/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/openplc-runtime-go .
+
 FROM ghcr.io/autonomy-logic/openplc-runtime-base:trixie-1@sha256:14009a363aed338e0dcf32b4f3e43bd2dff5a25ae75e65a4145726cde04cd62b AS builder
 
 WORKDIR /workdir
@@ -30,6 +40,7 @@ COPY --from=venvs /workdir/venvs /workdir/venvs
 COPY --from=builder /workdir/build /workdir/build
 COPY --from=builder /workdir/.installed /workdir/.installed
 COPY . .
+COPY --from=go /out/openplc-runtime-go /workdir/openplc-runtime-go
 
 LABEL org.opencontainers.image.base.name="ghcr.io/autonomy-logic/openplc-runtime-base:trixie-1" \
       org.opencontainers.image.base.digest="sha256:14009a363aed338e0dcf32b4f3e43bd2dff5a25ae75e65a4145726cde04cd62b"

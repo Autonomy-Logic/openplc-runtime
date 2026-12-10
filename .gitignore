@@ -55,3 +55,6 @@ core/src/program.st
 
 # Transient SBOM build output (archived on the security-archive branch)
 /sbom/
+
+# Go REST server binary
+/openplc-runtime-go

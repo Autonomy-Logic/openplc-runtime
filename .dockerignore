@@ -42,3 +42,6 @@ windows/
 bootloader/
 /*.md
 Dockerfile*
+
+# Go REST server built inside the image
+/openplc-runtime-go

@@ -211,4 +211,11 @@ setup_runtime_venv
 
 # Start the PLC webserver (forward all arguments). exec, so SIGTERM (docker stop, systemd)
 # reaches it and it can stop EtherDOG and plc_main cleanly.
+# The Docker image ships the Go server; installs without it keep the Python one.
+GO_SERVER="$OPENPLC_DIR/openplc-runtime-go"
+if [ -x "$GO_SERVER" ]; then
+    log_info "Starting the Go REST server: $GO_SERVER"
+    exec "$GO_SERVER" "$@"
+fi
+log_info "Starting the Python REST server"
 exec "$OPENPLC_DIR/venvs/runtime/bin/python3" -m "webserver.app" "$@"
