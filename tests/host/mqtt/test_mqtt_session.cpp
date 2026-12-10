@@ -71,6 +71,41 @@ static void publish_arrives_once_unchanged()
     release(c);
 }
 
+enum class OverLimit
+{
+    Payload,
+    Topic
+};
+
+/** TC57 rows 4 and 5 / AC15 b3: a 1,025-byte payload or a 255-byte topic is refused with TOO_LONG at once and never sent; a publish at the limit then arrives whole. */
+static void over_long_publish_is_refused_never_cut(OverLimit over)
+{
+    const bool payload_row = over == OverLimit::Payload;
+    std::printf("TC57: a publish with a %s is refused with TOO_LONG; one at the limit arrives whole\n",
+                payload_row ? "1,025-byte payload" : "255-byte topic");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+
+    const std::string refused_topic = payload_row ? "plant/line1/state" : "plant/" + std::string(249, 't');
+    const std::string refused_payload = payload_row ? std::string(1025, 'x') : "p1";
+    const std::string limit_topic = payload_row ? "plant/line1/state" : "plant/" + std::string(248, 't');
+    const std::string limit_payload = payload_row ? std::string(1024, 'y') : "p1";
+
+    uint16_t job = 0;
+    CHECK(publish(c, refused_topic, refused_payload, 1, &job) == OPENPLC_MQTT_ERR_TOO_LONG,
+          "publish_start answers TOO_LONG (11) over the limit");
+    CHECK(publish(c, limit_topic, limit_payload, 1, &job) == OPENPLC_MQTT_ERR_OK,
+          "publish_start accepts the publish at the limit");
+    scan_until({&c}, [&] { return !broker.publishes().empty(); }, SERVICE_DEADLINE_MS);
+
+    auto pubs = broker.publishes();
+    CHECK(pubs.size() == 1, "the broker received one PUBLISH only: the refused one was never sent");
+    CHECK(!pubs.empty() && pubs[0].topic == limit_topic && pubs[0].payload == limit_payload,
+          "the PUBLISH at the limit arrives whole, topic and payload uncut");
+    release(c);
+}
+
 /** TC59 / AC15 b4: a publish before the client is connected answers NOT_CONNECTED at once and is never sent later. */
 static void publish_while_not_connected_is_never_sent()
 {
@@ -386,6 +421,8 @@ int main()
         []
         {
             publish_arrives_once_unchanged();
+            over_long_publish_is_refused_never_cut(OverLimit::Payload);
+            over_long_publish_is_refused_never_cut(OverLimit::Topic);
             publish_while_not_connected_is_never_sent();
             in_flight_publish_ends_connection_lost(LossCause::BrokerDrops);
             in_flight_publish_ends_connection_lost(LossCause::ProgramDisables);

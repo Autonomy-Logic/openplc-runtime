@@ -46,8 +46,11 @@
 #undef OVERFLOW
 
 // Global constants
-#ifndef STRUCPP_GLOBAL_CONSTANTS_97C3A9E0
-#define STRUCPP_GLOBAL_CONSTANTS_97C3A9E0
+#ifndef STRUCPP_GLOBAL_CONSTANTS_13868A08
+#define STRUCPP_GLOBAL_CONSTANTS_13868A08
+constexpr size_t MQTT_STRING_LENGTH = 255;
+constexpr size_t MQTT_PAYLOAD_LENGTH = 1025;
+constexpr size_t MQTT_KEY_LENGTH = 2048;
 constexpr size_t STRING_LENGTH = 254;
 constexpr size_t LIST_LENGTH = 254;
 #endif

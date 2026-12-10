@@ -117,16 +117,16 @@ void MQTT_SUBSCRIBE::operator()() {
               ERROR = err != OPENPLC_MQTT_ERR_OK;
               ERROR_ID = (int32_t)err;
               if (status.subscribed) {
-                char topic[254];
-                char payload[1024];
+                char topic[MQTT_STRING_LENGTH];
+                char payload[MQTT_PAYLOAD_LENGTH];
                 size_t topic_len = 0;
                 size_t payload_len = 0;
                 int popped = openplc_mqtt_receive_pop(slot, SUB.get(), topic, sizeof topic, &topic_len, (uint8_t *)payload,
                                                       sizeof payload, &payload_len);
                 if (popped == 1) {
                   RECEIVED = true;
-                  TOPIC = IECString<254>(topic, topic_len);
-                  PAYLOAD = IECString<1024>(payload, payload_len);
+                  TOPIC = IECString<MQTT_STRING_LENGTH>(topic, topic_len);
+                  PAYLOAD = IECString<MQTT_PAYLOAD_LENGTH>(payload, payload_len);
                 } else if (popped < 0) {
                   ERROR = true;
                   ERROR_ID = (int32_t)-popped;

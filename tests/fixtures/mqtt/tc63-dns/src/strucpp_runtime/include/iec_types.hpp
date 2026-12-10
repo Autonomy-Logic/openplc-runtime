@@ -39,6 +39,17 @@
 
 #pragma once
 
+/**
+ * Whether a variable's forced flag counts. A build that never forces variables (an HMI build) defines
+ * STRUCPP_NO_FORCING: reads and writes then ignore the flag and compile to plain loads and stores.
+ * The layout of every variable type is the same either way.
+ */
+#ifdef STRUCPP_NO_FORCING
+#define STRUCPP_FORCED(flag) false
+#else
+#define STRUCPP_FORCED(flag) (flag)
+#endif
+
 #include <cstdint>
 #include <cstddef>
 

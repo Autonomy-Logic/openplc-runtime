@@ -382,19 +382,19 @@ public:
      * unforced; assignment routes through set() so the destination keeps its
      * own forcing state. */
     IECWStringVar(const IECWStringVar& other) noexcept
-        : value_{other.forced_ ? other.forced_value_ : other.value_},
+        : value_{STRUCPP_FORCED(other.forced_) ? other.forced_value_ : other.value_},
           forced_{false},
           forced_value_{} {}
     IECWStringVar(IECWStringVar&& other) noexcept
-        : value_{other.forced_ ? other.forced_value_ : other.value_},
+        : value_{STRUCPP_FORCED(other.forced_) ? other.forced_value_ : other.value_},
           forced_{false},
           forced_value_{} {}
     IECWStringVar& operator=(const IECWStringVar& other) noexcept {
-        set(other.forced_ ? other.forced_value_ : other.value_);
+        set(STRUCPP_FORCED(other.forced_) ? other.forced_value_ : other.value_);
         return *this;
     }
     IECWStringVar& operator=(IECWStringVar&& other) noexcept {
-        set(other.forced_ ? other.forced_value_ : other.value_);
+        set(STRUCPP_FORCED(other.forced_) ? other.forced_value_ : other.value_);
         return *this;
     }
 
@@ -406,7 +406,7 @@ public:
     }
 
     value_type get() const noexcept {
-        return forced_ ? forced_value_ : value_;
+        return STRUCPP_FORCED(forced_) ? forced_value_ : value_;
     }
 
     void set(const value_type& v) noexcept {
@@ -464,13 +464,13 @@ public:
     // every cross-class compare path, and adding member operators
     // would risk overload ambiguity at ST call sites).
     constexpr size_t length() const noexcept {
-        return (forced_ ? forced_value_ : value_).length();
+        return (STRUCPP_FORCED(forced_) ? forced_value_ : value_).length();
     }
     const char16_t* c_str() const noexcept {
-        return (forced_ ? forced_value_ : value_).c_str();
+        return (STRUCPP_FORCED(forced_) ? forced_value_ : value_).c_str();
     }
     char16_t operator[](size_t index) const noexcept {
-        return (forced_ ? forced_value_ : value_)[index];
+        return (STRUCPP_FORCED(forced_) ? forced_value_ : value_)[index];
     }
 
 private:

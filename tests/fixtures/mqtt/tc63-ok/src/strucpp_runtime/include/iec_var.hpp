@@ -127,7 +127,7 @@ public:
      * Returns the forced value if forcing is active, otherwise the normal value.
      */
     T get() const noexcept {
-        return forced_ ? forced_value_ : value_;
+        return STRUCPP_FORCED(forced_) ? forced_value_ : value_;
     }
 
     /**
@@ -136,7 +136,7 @@ public:
      * the raw storage always see the forced value for output variables.
      */
     void set(T v) noexcept {
-        if (!forced_) {
+        if (!STRUCPP_FORCED(forced_)) {
             value_ = v;
         }
     }
@@ -218,7 +218,7 @@ public:
      * needs to serve a value without copying it. Mirrors IECStringVar::c_str(),
      * which resolves the force the same way.
      */
-    const T* read_ptr() const noexcept { return forced_ ? &forced_value_ : &value_; }
+    const T* read_ptr() const noexcept { return STRUCPP_FORCED(forced_) ? &forced_value_ : &value_; }
 
     // =========================================================================
     // Implicit Conversions

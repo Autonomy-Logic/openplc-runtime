@@ -30,7 +30,7 @@ public:
     IECCharVar& operator=(IECCharVar&&) = default;
 
     constexpr CharType get() const noexcept {
-        return forced_ ? forced_value_ : value_;
+        return STRUCPP_FORCED(forced_) ? forced_value_ : value_;
     }
 
     void set(CharType v) noexcept {

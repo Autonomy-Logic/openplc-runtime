@@ -16,30 +16,49 @@ extern ::strucpp::Configuration_CONFIG0 g_config;
 
 namespace strucpp { namespace debug {
 
-static const StringLeaf debug_string_leaf_0 = { (void*)&g_config.INSTANCE0.CLIENT.CLIENT_KEY, &string_leaf_ops<2048> };  // INSTANCE0.CLIENT.CLIENT_KEY
-static const StringLeaf debug_string_leaf_1 = { (void*)&g_config.INSTANCE0.CLIENT.WILL_PAYLOAD, &string_leaf_ops<1024> };  // INSTANCE0.CLIENT.WILL_PAYLOAD
-static const StringLeaf debug_string_leaf_2 = { (void*)&g_config.INSTANCE0.CLIENT2.CLIENT_KEY, &string_leaf_ops<2048> };  // INSTANCE0.CLIENT2.CLIENT_KEY
-static const StringLeaf debug_string_leaf_3 = { (void*)&g_config.INSTANCE0.CLIENT2.WILL_PAYLOAD, &string_leaf_ops<1024> };  // INSTANCE0.CLIENT2.WILL_PAYLOAD
-static const StringLeaf debug_string_leaf_4 = { (void*)&g_config.INSTANCE0.PUB.PAYLOAD, &string_leaf_ops<1024> };  // INSTANCE0.PUB.PAYLOAD
-static const StringLeaf debug_string_leaf_5 = { (void*)&g_config.INSTANCE0.REP.PAYLOAD, &string_leaf_ops<1024> };  // INSTANCE0.REP.PAYLOAD
-static const StringLeaf debug_string_leaf_6 = { (void*)&g_config.INSTANCE0.SUB.PAYLOAD, &string_leaf_ops<1024> };  // INSTANCE0.SUB.PAYLOAD
-static const StringLeaf debug_string_leaf_7 = { (void*)&g_config.INSTANCE0.PAYLOAD, &string_leaf_ops<1024> };  // INSTANCE0.PAYLOAD
+static const StringLeaf debug_string_leaf_0 = { (void*)&g_config.INSTANCE0.CLIENT.BROKER, &string_leaf_ops<255> };  // INSTANCE0.CLIENT.BROKER
+static const StringLeaf debug_string_leaf_1 = { (void*)&g_config.INSTANCE0.CLIENT.CLIENT_ID, &string_leaf_ops<255> };  // INSTANCE0.CLIENT.CLIENT_ID
+static const StringLeaf debug_string_leaf_2 = { (void*)&g_config.INSTANCE0.CLIENT.USERNAME, &string_leaf_ops<255> };  // INSTANCE0.CLIENT.USERNAME
+static const StringLeaf debug_string_leaf_3 = { (void*)&g_config.INSTANCE0.CLIENT.PASSWORD, &string_leaf_ops<255> };  // INSTANCE0.CLIENT.PASSWORD
+static const StringLeaf debug_string_leaf_4 = { (void*)&g_config.INSTANCE0.CLIENT.CA_CERT, &string_leaf_ops<255> };  // INSTANCE0.CLIENT.CA_CERT
+static const StringLeaf debug_string_leaf_5 = { (void*)&g_config.INSTANCE0.CLIENT.CLIENT_CERT, &string_leaf_ops<255> };  // INSTANCE0.CLIENT.CLIENT_CERT
+static const StringLeaf debug_string_leaf_6 = { (void*)&g_config.INSTANCE0.CLIENT.CLIENT_KEY, &string_leaf_ops<2048> };  // INSTANCE0.CLIENT.CLIENT_KEY
+static const StringLeaf debug_string_leaf_7 = { (void*)&g_config.INSTANCE0.CLIENT.WILL_TOPIC, &string_leaf_ops<255> };  // INSTANCE0.CLIENT.WILL_TOPIC
+static const StringLeaf debug_string_leaf_8 = { (void*)&g_config.INSTANCE0.CLIENT.WILL_PAYLOAD, &string_leaf_ops<1025> };  // INSTANCE0.CLIENT.WILL_PAYLOAD
+static const StringLeaf debug_string_leaf_9 = { (void*)&g_config.INSTANCE0.CLIENT2.BROKER, &string_leaf_ops<255> };  // INSTANCE0.CLIENT2.BROKER
+static const StringLeaf debug_string_leaf_10 = { (void*)&g_config.INSTANCE0.CLIENT2.CLIENT_ID, &string_leaf_ops<255> };  // INSTANCE0.CLIENT2.CLIENT_ID
+static const StringLeaf debug_string_leaf_11 = { (void*)&g_config.INSTANCE0.CLIENT2.USERNAME, &string_leaf_ops<255> };  // INSTANCE0.CLIENT2.USERNAME
+static const StringLeaf debug_string_leaf_12 = { (void*)&g_config.INSTANCE0.CLIENT2.PASSWORD, &string_leaf_ops<255> };  // INSTANCE0.CLIENT2.PASSWORD
+static const StringLeaf debug_string_leaf_13 = { (void*)&g_config.INSTANCE0.CLIENT2.CA_CERT, &string_leaf_ops<255> };  // INSTANCE0.CLIENT2.CA_CERT
+static const StringLeaf debug_string_leaf_14 = { (void*)&g_config.INSTANCE0.CLIENT2.CLIENT_CERT, &string_leaf_ops<255> };  // INSTANCE0.CLIENT2.CLIENT_CERT
+static const StringLeaf debug_string_leaf_15 = { (void*)&g_config.INSTANCE0.CLIENT2.CLIENT_KEY, &string_leaf_ops<2048> };  // INSTANCE0.CLIENT2.CLIENT_KEY
+static const StringLeaf debug_string_leaf_16 = { (void*)&g_config.INSTANCE0.CLIENT2.WILL_TOPIC, &string_leaf_ops<255> };  // INSTANCE0.CLIENT2.WILL_TOPIC
+static const StringLeaf debug_string_leaf_17 = { (void*)&g_config.INSTANCE0.CLIENT2.WILL_PAYLOAD, &string_leaf_ops<1025> };  // INSTANCE0.CLIENT2.WILL_PAYLOAD
+static const StringLeaf debug_string_leaf_18 = { (void*)&g_config.INSTANCE0.PUB.TOPIC, &string_leaf_ops<255> };  // INSTANCE0.PUB.TOPIC
+static const StringLeaf debug_string_leaf_19 = { (void*)&g_config.INSTANCE0.PUB.PAYLOAD, &string_leaf_ops<1025> };  // INSTANCE0.PUB.PAYLOAD
+static const StringLeaf debug_string_leaf_20 = { (void*)&g_config.INSTANCE0.REP.TOPIC, &string_leaf_ops<255> };  // INSTANCE0.REP.TOPIC
+static const StringLeaf debug_string_leaf_21 = { (void*)&g_config.INSTANCE0.REP.PAYLOAD, &string_leaf_ops<1025> };  // INSTANCE0.REP.PAYLOAD
+static const StringLeaf debug_string_leaf_22 = { (void*)&g_config.INSTANCE0.SUB.TOPIC_FILTER, &string_leaf_ops<255> };  // INSTANCE0.SUB.TOPIC_FILTER
+static const StringLeaf debug_string_leaf_23 = { (void*)&g_config.INSTANCE0.SUB.TOPIC, &string_leaf_ops<255> };  // INSTANCE0.SUB.TOPIC
+static const StringLeaf debug_string_leaf_24 = { (void*)&g_config.INSTANCE0.SUB.PAYLOAD, &string_leaf_ops<1025> };  // INSTANCE0.SUB.PAYLOAD
+static const StringLeaf debug_string_leaf_25 = { (void*)&g_config.INSTANCE0.UNSUB.TOPIC_FILTER, &string_leaf_ops<255> };  // INSTANCE0.UNSUB.TOPIC_FILTER
+static const StringLeaf debug_string_leaf_26 = { (void*)&g_config.INSTANCE0.PAYLOAD, &string_leaf_ops<1024> };  // INSTANCE0.PAYLOAD
 
 const Entry debug_arr_0[99] STRUCPP_DEBUG_FLASH = {
     { (void*)&g_config.INSTANCE0.CLIENT.ENABLE, TAG_BOOL, 0 },  // INSTANCE0.CLIENT.ENABLE
-    { (void*)&g_config.INSTANCE0.CLIENT.BROKER, TAG_STRING, 0 },  // INSTANCE0.CLIENT.BROKER
+    { (void*)&debug_string_leaf_0, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.BROKER
     { (void*)&g_config.INSTANCE0.CLIENT.PORT, TAG_UINT, 0 },  // INSTANCE0.CLIENT.PORT
-    { (void*)&g_config.INSTANCE0.CLIENT.CLIENT_ID, TAG_STRING, 0 },  // INSTANCE0.CLIENT.CLIENT_ID
-    { (void*)&g_config.INSTANCE0.CLIENT.USERNAME, TAG_STRING, 0 },  // INSTANCE0.CLIENT.USERNAME
-    { (void*)&g_config.INSTANCE0.CLIENT.PASSWORD, TAG_STRING, 0 },  // INSTANCE0.CLIENT.PASSWORD
+    { (void*)&debug_string_leaf_1, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.CLIENT_ID
+    { (void*)&debug_string_leaf_2, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.USERNAME
+    { (void*)&debug_string_leaf_3, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.PASSWORD
     { (void*)&g_config.INSTANCE0.CLIENT.TLS, TAG_BOOL, 0 },  // INSTANCE0.CLIENT.TLS
-    { (void*)&g_config.INSTANCE0.CLIENT.CA_CERT, TAG_STRING, 0 },  // INSTANCE0.CLIENT.CA_CERT
-    { (void*)&g_config.INSTANCE0.CLIENT.CLIENT_CERT, TAG_STRING, 0 },  // INSTANCE0.CLIENT.CLIENT_CERT
-    { (void*)&debug_string_leaf_0, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.CLIENT_KEY
+    { (void*)&debug_string_leaf_4, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.CA_CERT
+    { (void*)&debug_string_leaf_5, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.CLIENT_CERT
+    { (void*)&debug_string_leaf_6, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.CLIENT_KEY
     { (void*)&g_config.INSTANCE0.CLIENT.KEEP_ALIVE, TAG_TIME, 0 },  // INSTANCE0.CLIENT.KEEP_ALIVE
     { (void*)&g_config.INSTANCE0.CLIENT.CONNECT_TIMEOUT, TAG_TIME, 0 },  // INSTANCE0.CLIENT.CONNECT_TIMEOUT
-    { (void*)&g_config.INSTANCE0.CLIENT.WILL_TOPIC, TAG_STRING, 0 },  // INSTANCE0.CLIENT.WILL_TOPIC
-    { (void*)&debug_string_leaf_1, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.WILL_PAYLOAD
+    { (void*)&debug_string_leaf_7, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.WILL_TOPIC
+    { (void*)&debug_string_leaf_8, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.WILL_PAYLOAD
     { (void*)&g_config.INSTANCE0.CLIENT.WILL_QOS, TAG_USINT, 0 },  // INSTANCE0.CLIENT.WILL_QOS
     { (void*)&g_config.INSTANCE0.CLIENT.WILL_RETAIN, TAG_BOOL, 0 },  // INSTANCE0.CLIENT.WILL_RETAIN
     { (void*)&g_config.INSTANCE0.CLIENT.CONNECTED, TAG_BOOL, 0 },  // INSTANCE0.CLIENT.CONNECTED
@@ -48,19 +67,19 @@ const Entry debug_arr_0[99] STRUCPP_DEBUG_FLASH = {
     { (void*)&g_config.INSTANCE0.CLIENT.ERROR_ID, TAG_DINT, 0 },  // INSTANCE0.CLIENT.ERROR_ID
     { (void*)&g_config.INSTANCE0.CLIENT.CONNECTION.SLOT, TAG_USINT, 0 },  // INSTANCE0.CLIENT.CONNECTION.SLOT
     { (void*)&g_config.INSTANCE0.CLIENT2.ENABLE, TAG_BOOL, 0 },  // INSTANCE0.CLIENT2.ENABLE
-    { (void*)&g_config.INSTANCE0.CLIENT2.BROKER, TAG_STRING, 0 },  // INSTANCE0.CLIENT2.BROKER
+    { (void*)&debug_string_leaf_9, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT2.BROKER
     { (void*)&g_config.INSTANCE0.CLIENT2.PORT, TAG_UINT, 0 },  // INSTANCE0.CLIENT2.PORT
-    { (void*)&g_config.INSTANCE0.CLIENT2.CLIENT_ID, TAG_STRING, 0 },  // INSTANCE0.CLIENT2.CLIENT_ID
-    { (void*)&g_config.INSTANCE0.CLIENT2.USERNAME, TAG_STRING, 0 },  // INSTANCE0.CLIENT2.USERNAME
-    { (void*)&g_config.INSTANCE0.CLIENT2.PASSWORD, TAG_STRING, 0 },  // INSTANCE0.CLIENT2.PASSWORD
+    { (void*)&debug_string_leaf_10, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT2.CLIENT_ID
+    { (void*)&debug_string_leaf_11, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT2.USERNAME
+    { (void*)&debug_string_leaf_12, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT2.PASSWORD
     { (void*)&g_config.INSTANCE0.CLIENT2.TLS, TAG_BOOL, 0 },  // INSTANCE0.CLIENT2.TLS
-    { (void*)&g_config.INSTANCE0.CLIENT2.CA_CERT, TAG_STRING, 0 },  // INSTANCE0.CLIENT2.CA_CERT
-    { (void*)&g_config.INSTANCE0.CLIENT2.CLIENT_CERT, TAG_STRING, 0 },  // INSTANCE0.CLIENT2.CLIENT_CERT
-    { (void*)&debug_string_leaf_2, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT2.CLIENT_KEY
+    { (void*)&debug_string_leaf_13, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT2.CA_CERT
+    { (void*)&debug_string_leaf_14, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT2.CLIENT_CERT
+    { (void*)&debug_string_leaf_15, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT2.CLIENT_KEY
     { (void*)&g_config.INSTANCE0.CLIENT2.KEEP_ALIVE, TAG_TIME, 0 },  // INSTANCE0.CLIENT2.KEEP_ALIVE
     { (void*)&g_config.INSTANCE0.CLIENT2.CONNECT_TIMEOUT, TAG_TIME, 0 },  // INSTANCE0.CLIENT2.CONNECT_TIMEOUT
-    { (void*)&g_config.INSTANCE0.CLIENT2.WILL_TOPIC, TAG_STRING, 0 },  // INSTANCE0.CLIENT2.WILL_TOPIC
-    { (void*)&debug_string_leaf_3, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT2.WILL_PAYLOAD
+    { (void*)&debug_string_leaf_16, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT2.WILL_TOPIC
+    { (void*)&debug_string_leaf_17, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT2.WILL_PAYLOAD
     { (void*)&g_config.INSTANCE0.CLIENT2.WILL_QOS, TAG_USINT, 0 },  // INSTANCE0.CLIENT2.WILL_QOS
     { (void*)&g_config.INSTANCE0.CLIENT2.WILL_RETAIN, TAG_BOOL, 0 },  // INSTANCE0.CLIENT2.WILL_RETAIN
     { (void*)&g_config.INSTANCE0.CLIENT2.CONNECTED, TAG_BOOL, 0 },  // INSTANCE0.CLIENT2.CONNECTED
@@ -70,8 +89,8 @@ const Entry debug_arr_0[99] STRUCPP_DEBUG_FLASH = {
     { (void*)&g_config.INSTANCE0.CLIENT2.CONNECTION.SLOT, TAG_USINT, 0 },  // INSTANCE0.CLIENT2.CONNECTION.SLOT
     { (void*)&g_config.INSTANCE0.PUB.CLIENT.SLOT, TAG_USINT, 0 },  // INSTANCE0.PUB.CLIENT.SLOT
     { (void*)&g_config.INSTANCE0.PUB.EXECUTE, TAG_BOOL, 0 },  // INSTANCE0.PUB.EXECUTE
-    { (void*)&g_config.INSTANCE0.PUB.TOPIC, TAG_STRING, 0 },  // INSTANCE0.PUB.TOPIC
-    { (void*)&debug_string_leaf_4, TAG_STRING_REF, 0 },  // INSTANCE0.PUB.PAYLOAD
+    { (void*)&debug_string_leaf_18, TAG_STRING_REF, 0 },  // INSTANCE0.PUB.TOPIC
+    { (void*)&debug_string_leaf_19, TAG_STRING_REF, 0 },  // INSTANCE0.PUB.PAYLOAD
     { (void*)&g_config.INSTANCE0.PUB.QOS, TAG_USINT, 0 },  // INSTANCE0.PUB.QOS
     { (void*)&g_config.INSTANCE0.PUB.RETAIN_FLAG, TAG_BOOL, 0 },  // INSTANCE0.PUB.RETAIN_FLAG
     { (void*)&g_config.INSTANCE0.PUB.DONE, TAG_BOOL, 0 },  // INSTANCE0.PUB.DONE
@@ -80,8 +99,8 @@ const Entry debug_arr_0[99] STRUCPP_DEBUG_FLASH = {
     { (void*)&g_config.INSTANCE0.PUB.ERROR_ID, TAG_DINT, 0 },  // INSTANCE0.PUB.ERROR_ID
     { (void*)&g_config.INSTANCE0.REP.CLIENT.SLOT, TAG_USINT, 0 },  // INSTANCE0.REP.CLIENT.SLOT
     { (void*)&g_config.INSTANCE0.REP.EXECUTE, TAG_BOOL, 0 },  // INSTANCE0.REP.EXECUTE
-    { (void*)&g_config.INSTANCE0.REP.TOPIC, TAG_STRING, 0 },  // INSTANCE0.REP.TOPIC
-    { (void*)&debug_string_leaf_5, TAG_STRING_REF, 0 },  // INSTANCE0.REP.PAYLOAD
+    { (void*)&debug_string_leaf_20, TAG_STRING_REF, 0 },  // INSTANCE0.REP.TOPIC
+    { (void*)&debug_string_leaf_21, TAG_STRING_REF, 0 },  // INSTANCE0.REP.PAYLOAD
     { (void*)&g_config.INSTANCE0.REP.QOS, TAG_USINT, 0 },  // INSTANCE0.REP.QOS
     { (void*)&g_config.INSTANCE0.REP.RETAIN_FLAG, TAG_BOOL, 0 },  // INSTANCE0.REP.RETAIN_FLAG
     { (void*)&g_config.INSTANCE0.REP.DONE, TAG_BOOL, 0 },  // INSTANCE0.REP.DONE
@@ -90,18 +109,18 @@ const Entry debug_arr_0[99] STRUCPP_DEBUG_FLASH = {
     { (void*)&g_config.INSTANCE0.REP.ERROR_ID, TAG_DINT, 0 },  // INSTANCE0.REP.ERROR_ID
     { (void*)&g_config.INSTANCE0.SUB.CLIENT.SLOT, TAG_USINT, 0 },  // INSTANCE0.SUB.CLIENT.SLOT
     { (void*)&g_config.INSTANCE0.SUB.EXECUTE, TAG_BOOL, 0 },  // INSTANCE0.SUB.EXECUTE
-    { (void*)&g_config.INSTANCE0.SUB.TOPIC_FILTER, TAG_STRING, 0 },  // INSTANCE0.SUB.TOPIC_FILTER
+    { (void*)&debug_string_leaf_22, TAG_STRING_REF, 0 },  // INSTANCE0.SUB.TOPIC_FILTER
     { (void*)&g_config.INSTANCE0.SUB.QOS, TAG_USINT, 0 },  // INSTANCE0.SUB.QOS
     { (void*)&g_config.INSTANCE0.SUB.SUBSCRIBED, TAG_BOOL, 0 },  // INSTANCE0.SUB.SUBSCRIBED
     { (void*)&g_config.INSTANCE0.SUB.RECEIVED, TAG_BOOL, 0 },  // INSTANCE0.SUB.RECEIVED
-    { (void*)&g_config.INSTANCE0.SUB.TOPIC, TAG_STRING, 0 },  // INSTANCE0.SUB.TOPIC
-    { (void*)&debug_string_leaf_6, TAG_STRING_REF, 0 },  // INSTANCE0.SUB.PAYLOAD
+    { (void*)&debug_string_leaf_23, TAG_STRING_REF, 0 },  // INSTANCE0.SUB.TOPIC
+    { (void*)&debug_string_leaf_24, TAG_STRING_REF, 0 },  // INSTANCE0.SUB.PAYLOAD
     { (void*)&g_config.INSTANCE0.SUB.LOST_COUNT, TAG_UDINT, 0 },  // INSTANCE0.SUB.LOST_COUNT
     { (void*)&g_config.INSTANCE0.SUB.ERROR, TAG_BOOL, 0 },  // INSTANCE0.SUB.ERROR
     { (void*)&g_config.INSTANCE0.SUB.ERROR_ID, TAG_DINT, 0 },  // INSTANCE0.SUB.ERROR_ID
     { (void*)&g_config.INSTANCE0.UNSUB.CLIENT.SLOT, TAG_USINT, 0 },  // INSTANCE0.UNSUB.CLIENT.SLOT
     { (void*)&g_config.INSTANCE0.UNSUB.EXECUTE, TAG_BOOL, 0 },  // INSTANCE0.UNSUB.EXECUTE
-    { (void*)&g_config.INSTANCE0.UNSUB.TOPIC_FILTER, TAG_STRING, 0 },  // INSTANCE0.UNSUB.TOPIC_FILTER
+    { (void*)&debug_string_leaf_25, TAG_STRING_REF, 0 },  // INSTANCE0.UNSUB.TOPIC_FILTER
     { (void*)&g_config.INSTANCE0.UNSUB.DONE, TAG_BOOL, 0 },  // INSTANCE0.UNSUB.DONE
     { (void*)&g_config.INSTANCE0.UNSUB.BUSY, TAG_BOOL, 0 },  // INSTANCE0.UNSUB.BUSY
     { (void*)&g_config.INSTANCE0.UNSUB.ERROR, TAG_BOOL, 0 },  // INSTANCE0.UNSUB.ERROR
@@ -111,7 +130,7 @@ const Entry debug_arr_0[99] STRUCPP_DEBUG_FLASH = {
     { (void*)&g_config.INSTANCE0.SCANS, TAG_DINT, 0 },  // INSTANCE0.SCANS
     { (void*)&g_config.INSTANCE0.ENABLE1, TAG_BOOL, 0 },  // INSTANCE0.ENABLE1
     { (void*)&g_config.INSTANCE0.SEND, TAG_BOOL, 0 },  // INSTANCE0.SEND
-    { (void*)&debug_string_leaf_7, TAG_STRING_REF, 0 },  // INSTANCE0.PAYLOAD
+    { (void*)&debug_string_leaf_26, TAG_STRING_REF, 0 },  // INSTANCE0.PAYLOAD
     { (void*)&g_config.INSTANCE0.STEP, TAG_DINT, 0 },  // INSTANCE0.STEP
     { (void*)&g_config.INSTANCE0.P1_CODE, TAG_DINT, 0 },  // INSTANCE0.P1_CODE
     { (void*)&g_config.INSTANCE0.TC55_AT, TAG_DINT, 0 },  // INSTANCE0.TC55_AT
