@@ -53,7 +53,7 @@ IMAGE_TABLES_CPP = REPO_ROOT / "core" / "src" / "plc_app" / "image_tables.cpp"
 JOURNAL_H = REPO_ROOT / "core" / "src" / "plc_app" / "journal_buffer.h"
 JOURNAL_C = REPO_ROOT / "core" / "src" / "plc_app" / "journal_buffer.c"
 S7COMM_C = REPO_ROOT / "core/src/drivers/plugins/native/s7comm/s7comm_plugin.cpp"
-ETHERCAT_C = REPO_ROOT / "core/src/drivers/plugins/native/ethercat/ethercat_iomap.c"
+IEC_IO_C = REPO_ROOT / "core/src/drivers/plugins/native/daemon_link/iec_io.c"
 MODBUS_PY = REPO_ROOT / "core/src/drivers/plugins/python/modbus_slave/simple_modbus.py"
 
 
@@ -282,12 +282,12 @@ class TestTheOtherTableMappings:
                 buffer_type == table
             ), f"BUFFER_TYPE_{buffer_type.upper()} maps to the wrong table"
 
-    def test_ethercat_maps_each_direction_and_width_to_the_right_pair(self):
-        src = ETHERCAT_C.read_text()
-        body = re.search(r"ecat_table_for\(.*?\n\}", src, re.DOTALL)
-        assert body, "ecat_table_for not found — has the plugin been restructured?"
+    def test_the_fieldbus_clients_map_each_direction_and_width_to_the_right_pair(self):
+        src = IEC_IO_C.read_text()
+        body = re.search(r"image_table_id_t table_for\(.*?\n\}", src, re.DOTALL)
+        assert body, "table_for not found — has iec_io.c been restructured?"
 
-        # EtherCAT only ever emits %I and %Q, so there is no memory case.
+        # The EtherCAT and PROFINET clients only map %I and %Q, so there is no memory case.
         expected = {
             "BIT": ("BOOL_INPUT", "BOOL_OUTPUT"),
             "BYTE": ("BYTE_INPUT", "BYTE_OUTPUT"),

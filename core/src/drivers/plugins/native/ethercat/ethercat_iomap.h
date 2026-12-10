@@ -19,26 +19,14 @@
 #include <stdint.h>
 
 #include "cJSON.h"
+#include "daemon_link/iec_io.h"
 #include "plugin_types.h"
 
 #define ECAT_IOMAP_MAX_MASTERS 4
 #define ECAT_IOMAP_NAME_LEN 64
-/** Highest byte index a location may use; the runtime's journal indexes are 16-bit. */
-#define ECAT_IOMAP_MAX_BYTE_INDEX 65535
 
 /* ecat_iomap_bind result: the mapping cannot bind to this layout, so retrying cannot help. */
 #define ECAT_IOMAP_CONFIG_ERROR (-2)
-
-typedef enum { IEC_SIZE_BIT, IEC_SIZE_BYTE, IEC_SIZE_WORD, IEC_SIZE_DWORD, IEC_SIZE_LWORD } iec_size_t;
-typedef enum { IEC_DIR_INPUT, IEC_DIR_OUTPUT } iec_dir_t;
-
-/** A parsed IEC 61131-3 location such as "%IX0.3" or "%QW12". */
-typedef struct {
-    iec_dir_t direction;
-    iec_size_t size;
-    int byte_index;
-    int bit_index; /* 0-7 for X, -1 otherwise */
-} iec_location_t;
 
 /**
  * @brief Parse "%[IQ][XBWDL]<byte>[.<bit>]"; the bit part is only valid for X.

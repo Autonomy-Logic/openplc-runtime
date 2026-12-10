@@ -7,10 +7,10 @@
  */
 
 #include "etherdog_link.h"
+#include "fake_daemon.h"
 #include "plugin_types.h"
 #include "unity.h"
 
-#include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -18,11 +18,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/cjson/cJSON.c")
+TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/daemon_link.c")
+TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/iec_io.c")
+TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/dlink_relay.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/plugin_image_sizes.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/plugin_logger.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/ethercat/etherdog_link.c")
@@ -55,141 +57,47 @@ static char ctl_path[108], data_path[108], session_path[128], mapping_path[128];
 
 /* Fake EtherDOG knobs, reset in setUp. */
 static const char *layout_reply;
-static atomic_int feed_master;        /* master index the input frames carry */
-static atomic_int feed_interval_us;   /* time between valid frames */
-static atomic_int junk_per_frame;     /* malformed datagrams sent after each valid frame */
 static atomic_int configure_priority; /* task_priority in the configure reply */
 
 /* --- fake EtherDOG ----------------------------------------------------------------------- */
 
-static int listen_fd = -1;
-static int data_fd = -1;
-static struct sockaddr_un client_addr;
-static atomic_bool serving, feeding, have_client;
 static atomic_int n_configure, n_start, n_stop;
-static pthread_t ctl_thread, feed_thread;
 
-static void reply(int fd, const char *text)
+static const char *etherdog_reply(const char *line, char *buf, size_t buf_size)
 {
-    send(fd, text, strlen(text), 0);
-    send(fd, "\n", 1, 0);
-}
-
-static void handle(int fd, const char *line)
-{
-    if (strstr(line, "\"hello\"")) {
-        reply(fd, "{\"status\":\"success\",\"name\":\"EtherDOG\"}");
-    } else if (strstr(line, "\"configure\"")) {
+    if (strstr(line, "\"hello\""))
+        return "{\"status\":\"success\",\"name\":\"EtherDOG\"}";
+    if (strstr(line, "\"configure\"")) {
         atomic_fetch_add(&n_configure, 1);
-        char text[160];
-        snprintf(text, sizeof(text),
+        snprintf(buf, buf_size,
                  "{\"status\":\"success\",\"masters\":[{\"index\":0,\"name\":\"m0\","
                  "\"task_priority\":%d}]}",
                  atomic_load(&configure_priority));
-        reply(fd, text);
-    } else if (strstr(line, "\"start\"")) {
+        return buf;
+    }
+    if (strstr(line, "\"start\"")) {
         atomic_fetch_add(&n_start, 1);
-        reply(fd, "{\"status\":\"success\",\"started\":1,\"total\":1}");
-    } else if (strstr(line, "\"layout\"")) {
-        reply(fd, layout_reply);
-    } else if (strstr(line, "\"open_data\"")) {
-        const char *ep = strstr(line, "unix:");
-        memset(&client_addr, 0, sizeof(client_addr));
-        client_addr.sun_family = AF_UNIX;
-        size_t i = 0;
-        for (ep += 5; *ep && *ep != '"' && i < sizeof(client_addr.sun_path) - 1; ep++)
-            client_addr.sun_path[i++] = *ep;
-        atomic_store(&have_client, true);
-        atomic_store(&feeding, true);
-        char text[256];
-        snprintf(text, sizeof(text),
-                 "{\"status\":\"success\",\"masters\":[{\"index\":0,\"endpoint\":\"unix:%s\","
-                 "\"session\":\"%016llx\"},{\"index\":1,\"endpoint\":\"unix:%s\","
-                 "\"session\":\"%016llx\"}]}",
-                 data_path, (unsigned long long)SESSION_ID, data_path,
-                 (unsigned long long)SESSION_ID);
-        reply(fd, text);
-    } else if (strstr(line, "\"close_data\"")) {
-        atomic_store(&feeding, false);
-        reply(fd, "{\"status\":\"success\"}");
-    } else if (strstr(line, "\"stop\"")) {
+        return "{\"status\":\"success\",\"started\":1,\"total\":1}";
+    }
+    if (strstr(line, "\"layout\""))
+        return layout_reply;
+    if (strstr(line, "\"stop\"")) {
         atomic_fetch_add(&n_stop, 1);
-        atomic_store(&feeding, false);
-        reply(fd, "{\"status\":\"success\"}");
-    } else {
-        reply(fd, "{\"error\":\"unknown\"}");
-    }
-}
-
-static void *serve_control(void *arg)
-{
-    (void)arg;
-    while (atomic_load(&serving)) {
-        struct pollfd p = { .fd = listen_fd, .events = POLLIN };
-        if (poll(&p, 1, 50) <= 0)
-            continue;
-        int fd = accept(listen_fd, NULL, NULL);
-        if (fd < 0)
-            continue;
-        char buf[4096];
-        size_t used = 0;
-        while (atomic_load(&serving)) {
-            struct pollfd c = { .fd = fd, .events = POLLIN };
-            if (poll(&c, 1, 50) <= 0)
-                continue;
-            ssize_t n = recv(fd, buf + used, sizeof(buf) - 1 - used, 0);
-            if (n <= 0)
-                break;
-            used += (size_t)n;
-            buf[used] = '\0';
-            char *nl;
-            while ((nl = strchr(buf, '\n')) != NULL) {
-                *nl = '\0';
-                handle(fd, buf);
-                used -= (size_t)(nl + 1 - buf);
-                memmove(buf, nl + 1, used + 1);
-            }
-        }
-        close(fd);
+        atomic_store(&fake_daemon_feeding, false);
+        return "{\"status\":\"success\"}";
     }
     return NULL;
 }
 
-static void put_le(uint8_t *p, uint64_t v, int n)
-{
-    for (int i = 0; i < n; i++)
-        p[i] = (uint8_t)(v >> (8 * i));
-}
-
-/* One input frame per feed_interval_us while feeding: bit 0 set. */
-static void *feed_inputs(void *arg)
-{
-    (void)arg;
-    uint32_t seq = 0;
-    while (atomic_load(&serving)) {
-        if (atomic_load(&feeding) && atomic_load(&have_client)) {
-            uint8_t f[EDL_FRAME_HEADER + 1];
-            memcpy(f, "EDOG", 4);
-            f[4] = 1;
-            f[5] = 2;
-            f[6] = (uint8_t)atomic_load(&feed_master);
-            f[7] = EDL_FLAG_VALID | EDL_FLAG_WKC_OK;
-            put_le(f + 8, SESSION_ID, 8);
-            put_le(f + 16, ++seq, 4);
-            put_le(f + 20, 1, 2);
-            put_le(f + 22, 1, 2);
-            f[EDL_FRAME_HEADER] = 0x01;
-            sendto(data_fd, f, sizeof(f), 0, (struct sockaddr *)&client_addr, sizeof(client_addr));
-            for (int j = atomic_load(&junk_per_frame); j > 0; j--) {
-                const uint8_t junk[4] = { 'J', 'U', 'N', 'K' };
-                sendto(data_fd, junk, sizeof(junk), 0, (struct sockaddr *)&client_addr,
-                       sizeof(client_addr));
-            }
-        }
-        usleep((useconds_t)atomic_load(&feed_interval_us));
-    }
-    return NULL;
-}
+static const fake_daemon_config_t ETHERDOG = {
+    .magic = "EDOG",
+    .open_command = "open_data",
+    .close_command = "close_data",
+    .units_key = "masters",
+    .units = 2,
+    .session = SESSION_ID,
+    .reply = etherdog_reply,
+};
 
 /* --- fake runtime ------------------------------------------------------------------------ */
 
@@ -259,8 +167,6 @@ void setUp(void)
     snprintf(data_path, sizeof(data_path), "/tmp/edog-relay-data-%ld.sock", pid);
     snprintf(session_path, sizeof(session_path), "/tmp/edog-relay-session-%ld.json", pid);
     snprintf(mapping_path, sizeof(mapping_path), "/tmp/edog-relay-map-%ld.json", pid);
-    unlink(ctl_path);
-    unlink(data_path);
 
     FILE *fp = fopen(session_path, "w");
     fprintf(fp, "{\"control\":\"unix:%s\",\"data\":\"unix\",\"busconfig\":\"/tmp/bus.json\"}", ctl_path);
@@ -271,20 +177,6 @@ void setUp(void)
     fclose(fp);
     setenv("ETHERDOG_SESSION_FILE", session_path, 1);
 
-    struct sockaddr_un a;
-    memset(&a, 0, sizeof(a));
-    a.sun_family = AF_UNIX;
-    snprintf(a.sun_path, sizeof(a.sun_path), "%s", ctl_path);
-    listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    TEST_ASSERT_EQUAL_INT(0, bind(listen_fd, (struct sockaddr *)&a, sizeof(a)));
-    TEST_ASSERT_EQUAL_INT(0, listen(listen_fd, 4));
-    snprintf(a.sun_path, sizeof(a.sun_path), "%s", data_path);
-    data_fd = socket(AF_UNIX, SOCK_DGRAM, 0);
-    TEST_ASSERT_EQUAL_INT(0, bind(data_fd, (struct sockaddr *)&a, sizeof(a)));
-
-    atomic_store(&serving, true);
-    atomic_store(&feeding, false);
-    atomic_store(&have_client, false);
     atomic_store(&n_configure, 0);
     atomic_store(&n_start, 0);
     atomic_store(&n_stop, 0);
@@ -292,13 +184,10 @@ void setUp(void)
     atomic_store(&n_plc_stop, 0);
     plc_stop_reason[0] = '\0';
     layout_reply = LAYOUT;
-    atomic_store(&feed_master, 0);
-    atomic_store(&feed_interval_us, 5000);
-    atomic_store(&junk_per_frame, 0);
     atomic_store(&configure_priority, 50);
     warnings[0] = '\0';
-    pthread_create(&ctl_thread, NULL, serve_control, NULL);
-    pthread_create(&feed_thread, NULL, feed_inputs, NULL);
+    TEST_ASSERT_EQUAL_INT(0, fake_daemon_start(&ETHERDOG, ctl_path, data_path));
+    atomic_store(&fake_daemon_frame_flags, EDL_FLAG_VALID | EDL_FLAG_WKC_OK);
 
     memset(&args, 0, sizeof(args));
     for (int i = 0; i < BUF; i++)
@@ -325,13 +214,7 @@ void setUp(void)
 
 void tearDown(void)
 {
-    atomic_store(&serving, false);
-    pthread_join(ctl_thread, NULL);
-    pthread_join(feed_thread, NULL);
-    close(listen_fd);
-    close(data_fd);
-    unlink(ctl_path);
-    unlink(data_path);
+    fake_daemon_stop();
     unlink(session_path);
     unlink(mapping_path);
 }
@@ -356,7 +239,7 @@ void test_relay_reconnects_and_warns_when_etherdog_goes_quiet(void)
     TEST_ASSERT_EQUAL_INT(0, start_loop());
     TEST_ASSERT_TRUE(wait_for(&input_bit_writes, 1, 2000));
 
-    atomic_store(&feeding, false); /* EtherDOG stops sending: the relay must notice */
+    atomic_store(&fake_daemon_feeding, false); /* EtherDOG stops sending: the relay must notice */
     TEST_ASSERT_TRUE(wait_for(&n_start, 2, 4000));
     TEST_ASSERT_EQUAL_INT(2, atomic_load(&n_configure));
     int before = atomic_load(&input_bit_writes);
@@ -364,30 +247,14 @@ void test_relay_reconnects_and_warns_when_etherdog_goes_quiet(void)
 
     stop_loop();
     pthread_mutex_lock(&warn_lock);
-    TEST_ASSERT_NOT_NULL(strstr(warnings, "master 0 sent no data for 1 s"));
+    TEST_ASSERT_NOT_NULL(strstr(warnings, "master '0' sent no data for 1 s"));
     pthread_mutex_unlock(&warn_lock);
-}
-
-static void listen_control(void)
-{
-    struct sockaddr_un a;
-    memset(&a, 0, sizeof(a));
-    a.sun_family = AF_UNIX;
-    snprintf(a.sun_path, sizeof(a.sun_path), "%s", ctl_path);
-    listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    TEST_ASSERT_EQUAL_INT(0, bind(listen_fd, (struct sockaddr *)&a, sizeof(a)));
-    TEST_ASSERT_EQUAL_INT(0, listen(listen_fd, 4));
-    atomic_store(&serving, true);
-    pthread_create(&ctl_thread, NULL, serve_control, NULL);
 }
 
 void test_start_before_etherdog_is_ready_retries_until_it_is(void)
 {
     /* No control socket yet: EtherDOG is still starting */
-    atomic_store(&serving, false);
-    pthread_join(ctl_thread, NULL);
-    close(listen_fd);
-    unlink(ctl_path);
+    fake_daemon_close_control();
 
     TEST_ASSERT_EQUAL_INT(0, init(&args));
     TEST_ASSERT_EQUAL_INT(0, start_loop());
@@ -397,10 +264,7 @@ void test_start_before_etherdog_is_ready_retries_until_it_is(void)
     TEST_ASSERT_NOT_NULL(strstr(warnings, "link down, retrying"));
     pthread_mutex_unlock(&warn_lock);
 
-    /* feed_thread exited with serving=false; restart it with the control socket */
-    pthread_join(feed_thread, NULL);
-    listen_control();
-    pthread_create(&feed_thread, NULL, feed_inputs, NULL);
+    TEST_ASSERT_EQUAL_INT(0, fake_daemon_open_control());
 
     TEST_ASSERT_TRUE(wait_for(&n_start, 1, 3000));
     TEST_ASSERT_TRUE(wait_for(&input_bit_writes, 3, 2000));
@@ -434,8 +298,8 @@ void test_a_mapping_that_cannot_bind_stops_the_bus_and_the_plc_once(void)
 
 void test_malformed_datagrams_do_not_count_as_silence(void)
 {
-    atomic_store(&feed_interval_us, 200 * 1000);
-    atomic_store(&junk_per_frame, 20);
+    atomic_store(&fake_daemon_feed_interval_us, 200 * 1000);
+    atomic_store(&fake_daemon_junk_per_frame, 20);
     TEST_ASSERT_EQUAL_INT(0, init(&args));
     TEST_ASSERT_EQUAL_INT(0, start_loop());
     TEST_ASSERT_TRUE(wait_for(&input_bit_writes, 1, 2000));
@@ -455,11 +319,11 @@ void test_an_unmapped_master_does_not_hide_a_silent_mapped_one(void)
     TEST_ASSERT_EQUAL_INT(0, start_loop());
     TEST_ASSERT_TRUE(wait_for(&input_bit_writes, 1, 2000));
 
-    atomic_store(&feed_master, 1); /* only the unmapped master keeps sending */
+    atomic_store(&fake_daemon_feed_unit, 1); /* only the unmapped master keeps sending */
     TEST_ASSERT_TRUE(wait_for(&n_start, 2, 4000));
     stop_loop();
     pthread_mutex_lock(&warn_lock);
-    TEST_ASSERT_NOT_NULL(strstr(warnings, "master 0 sent no data for 1 s"));
+    TEST_ASSERT_NOT_NULL(strstr(warnings, "master '0' sent no data for 1 s"));
     pthread_mutex_unlock(&warn_lock);
 }
 

@@ -95,7 +95,7 @@ So the runtime exchanges data with EtherDOG once per bus cycle. On an SLM-RP4 wi
 
 ## Failure behaviour
 
-- **EtherDOG exits:** the webserver restarts it with backoff and loads the busconfig again. The plugin notices within 1 s that a mapped master has sent no data, and reconnects without restarting `plc_main`. Meanwhile inputs keep their last values.
+- **EtherDOG exits:** the webserver restarts it with backoff and loads the busconfig again. The plugin notices within 1 s that a mapped master has sent no data, and reconnects without restarting `plc_main`. Meanwhile inputs keep their last values. A link lost again within 10 s of coming up is logged once per reason and retried after 1 s, 2 s, 4 s and so on up to 30 s.
 - **The client goes quiet for 100 ms:** EtherDOG drives the outputs to zero.
 - **The mapping cannot bind to the bus:** the plugin stops the bus and the PLC, and the error names the entry. Causes:
   - an entry has no matching PDO entry, or its direction or width differs;

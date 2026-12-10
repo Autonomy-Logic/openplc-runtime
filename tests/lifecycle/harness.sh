@@ -50,7 +50,7 @@ echo "### plugins.conf: the shipped set plus the fake VPP"
 # Keep the stock Python entries disabled; loading them initialises the
 # interpreter, which is the precondition for the Py_FinalizeEx shutdown
 # crash this suite covers.
-grep -v 'libs7comm_plugin\|libethercat_plugin' plugins_default.conf > plugins.conf
+grep -v 'libs7comm_plugin\|libethercat_plugin\|libprofinet_plugin' plugins_default.conf > plugins.conf
 # name,path,enabled,type,config_json,venv   (type 1 = native)
 printf 'fakevpp,./build/plugins/libfakevpp_plugin.so,1,1,/tmp/fakevpp_config.json,\n' >> plugins.conf
 sed 's/^/  /' plugins.conf

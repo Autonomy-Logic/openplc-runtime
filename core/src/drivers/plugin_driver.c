@@ -2045,7 +2045,7 @@ int plugin_driver_execute_command(plugin_driver_t *driver, const char *plugin_na
     return -1;
 }
 
-#define PLUGIN_STATS_SLOT_BUDGET   1024
+#define PLUGIN_STATS_SLOT_BUDGET   PLUGIN_STATS_SLOT_SIZE
 #define PLUGIN_STATS_TOTAL_BUDGET  8192
 
 size_t plugin_driver_append_stats_json(plugin_driver_t *driver, char *buffer, size_t buffer_size)

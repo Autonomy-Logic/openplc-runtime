@@ -563,6 +563,7 @@ install_expectations() {
     done < <(plugin_requirements)
     expect_path "$root" build/plc_main || return 1
     expect_path "$root" build/plugins/libethercat_plugin.so || return 1
+    expect_path "$root" build/plugins/libprofinet_plugin.so || return 1
     expect_path "$root" build/plugins/libs7comm_plugin.so || return 1
     expect_path "$root" build/etherdog || return 1
     expect_path "$root" .installed
