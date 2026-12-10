@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
+import unicodedata
 import zipfile
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -34,12 +35,19 @@ from webserver.retain_config import (
 )
 from webserver.runtimemanager import RuntimeManager
 from webserver.vpp_license_debug import derive_license_path, is_inside_root
+from webserver.zip_entry import size_label
 
 logger, _ = get_logger("runtime", use_buffer=True)
 
 
-MAX_FILE_SIZE: Final[int] = 10 * 1024 * 1024  # 10 MB per file
-MAX_TOTAL_SIZE: Final[int] = 50 * 1024 * 1024  # 50 MB total
+MAX_FILE_SIZE: Final[int] = 128 * 1024 * 1024  # 128 MB per file
+MAX_TOTAL_SIZE: Final[int] = 512 * 1024 * 1024  # 512 MB uncompressed total
+# Copy size when extracting: a whole-entry read of tens of MB stays in a thread malloc arena.
+EXTRACT_CHUNK_SIZE: Final[int] = 1024 * 1024
+MAX_COMPRESSION_RATIO: Final[int] = 1000
+# Methods the chunked copy bounds; a small bzip2 or LZMA read can expand to hundreds of MB.
+ALLOWED_COMPRESSION: Final[frozenset[int]] = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+_COMPRESSION_NAMES: Final[dict[int, str]] = {zipfile.ZIP_BZIP2: "bzip2", zipfile.ZIP_LZMA: "lzma"}
 # .js, .wasm and .html are allowed only as HMI client files (webserver/hmi_upload.py).
 DISALLOWED_EXT = (".exe", ".dll", ".sh", ".bat", ".js", ".vbs", ".scr", ".wasm", ".html")
 
@@ -57,6 +65,7 @@ class BuildProcess:
     status: BuildStatus = BuildStatus.IDLE
     logs: list[str] = field(default_factory=list)
     exit_code: int | None = None
+    refusals: list[str] = field(default_factory=list)
 
     def log(self, msg: str):
         # logger.info(msg)
@@ -66,6 +75,7 @@ class BuildProcess:
         self.status = BuildStatus.IDLE
         self.logs.clear()
         self.exit_code = None
+        self.refusals.clear()
 
 
 build_state = BuildProcess()  # global-ish singleton for status
@@ -99,11 +109,27 @@ def extracted_names(valid_files: list[zipfile.ZipInfo]) -> list[tuple[zipfile.Zi
     return out
 
 
+def _printable(text: str) -> str:
+    """``text`` with each control character escaped, so a ZIP entry name cannot add log lines."""
+    return "".join(
+        ch.encode("unicode_escape").decode("ascii") if unicodedata.category(ch) == "Cc" else ch
+        for ch in text
+    )
+
+
+def _refuse(reason: str) -> None:
+    reason = _printable(reason)
+    logger.warning("%s", reason)
+    build_state.log(f"[ERROR] {reason}\n")
+    build_state.refusals.append(reason)
+
+
 def analyze_zip(zip_path) -> tuple[bool, list]:
     """Analyze the ZIP file for safety before extraction.
 
     Extensions are judged on the extracted path: ``.js``, ``.wasm`` and ``.html`` only as HMI
-    client files, the rest of ``DISALLOWED_EXT`` nowhere.
+    client files, the rest of ``DISALLOWED_EXT`` nowhere. Each reason for refusing the file is
+    appended to ``build_state.refusals``.
     """
     build_state.status = BuildStatus.UNZIPPING
 
@@ -123,18 +149,27 @@ def analyze_zip(zip_path) -> tuple[bool, list]:
 
             # Check for path traversal or absolute paths
             if filename.startswith("/") or ".." in filename or ":" in filename:
-                # logger.warning("Dangerous path: %s", filename)
+                _refuse(f"{filename}: path outside the program folder")
+                safe = False
+
+            if info.compress_type not in ALLOWED_COMPRESSION:
+                method = _COMPRESSION_NAMES.get(info.compress_type, f"method {info.compress_type}")
+                _refuse(
+                    f"{filename}: compression method {method} not allowed; use stored or deflate"
+                )
                 safe = False
 
             # Check uncompressed size
             if uncompressed_size > MAX_FILE_SIZE:
-                logger.warning("File too large: %s (%d bytes)", filename, uncompressed_size)
+                _refuse(
+                    f"{filename} is {size_label(uncompressed_size)}, "
+                    f"over the {size_label(MAX_FILE_SIZE)} limit per file"
+                )
                 safe = False
 
             # Check compression ratio (ZIP bomb detection)
-            if compressed_size > 0 and uncompressed_size / compressed_size > 1000:
-                # logger.warning("Suspicious compression ratio in %s",
-                #    filename)
+            if compressed_size > 0 and uncompressed_size / compressed_size > MAX_COMPRESSION_RATIO:
+                _refuse(f"{filename}: compression ratio over {MAX_COMPRESSION_RATIO}:1")
                 safe = False
 
             total_size += uncompressed_size
@@ -142,13 +177,15 @@ def analyze_zip(zip_path) -> tuple[bool, list]:
 
         for _info, name in extracted_names(valid_files):
             if not hmi_upload.extension_allowed(name, DISALLOWED_EXT):
-                logger.warning("Disallowed extension: %s", name)
+                _refuse(f"{name}: file type not allowed in a program")
                 safe = False
 
         # Check total size
         if total_size > MAX_TOTAL_SIZE:
-            # logger.warning("Total uncompressed size too large: %d bytes",
-            #                total_size)
+            _refuse(
+                f"the program unpacks to {size_label(total_size)}, "
+                f"over the {size_label(MAX_TOTAL_SIZE)} limit"
+            )
             safe = False
 
         if safe:
@@ -181,7 +218,7 @@ def safe_extract(zip_path, dest_dir, valid_files):
             os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
             with zf.open(info) as src, open(out_path, "wb") as dst:
-                dst.write(src.read())
+                shutil.copyfileobj(src, dst, EXTRACT_CHUNK_SIZE)
 
             logger.debug("Extracted: %s", out_path)
 
@@ -332,7 +369,9 @@ def ensure_plc_stopped(runtime_manager: RuntimeManager, timeout_s: float) -> tup
     return False, True
 
 
-def validate_vpp_plugins_conf(conf_path: str, runtime_root: str, vpp_build_dir: str) -> tuple[bool, str]:
+def validate_vpp_plugins_conf(
+    conf_path: str, runtime_root: str, vpp_build_dir: str
+) -> tuple[bool, str]:
     """Containment check for an upload-supplied ``vpp_plugins.conf``.
 
     The ``path`` field of this file is what the C plugin loader passes straight

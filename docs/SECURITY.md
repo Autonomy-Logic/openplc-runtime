@@ -131,8 +131,8 @@ C:\Windows\System32
 #### Size Limits
 
 **Limits:**
-- Maximum file size: 10 MB per file
-- Maximum total size: 50 MB uncompressed
+- Maximum file size: 128 MB per file
+- Maximum total size: 512 MB uncompressed
 - Enforced before extraction
 
 **Purpose:** Prevent resource exhaustion and disk space attacks
@@ -147,6 +147,12 @@ C:\Windows\System32
 - Uncompressed: 2 MB (ratio 2000:1) - Blocked
 
 **Purpose:** Prevent decompression bombs that exhaust disk space or memory
+
+**Compression method:** every entry must be stored or deflate. Extraction copies entries in 1 MB chunks, which bounds memory for those two methods only; a bzip2 or LZMA entry of a few hundred bytes can expand by hundreds of MB in a single read, so such entries are refused with `<entry>: compression method <name> not allowed; use stored or deflate`.
+
+**Entries read before extraction:** `hmi/manifest.json` (limit 1 KB) and `conf/ethercat.json` (limit 16 MB) are read with a bound of one byte past their limit, because `ZipFile.read` decompresses an entry whole before it applies the size the entry declares. An entry over its limit refuses the upload, for example `conf/ethercat.json is over the 16 MB limit`.
+
+**Refusal reasons:** each reason names the entry, and control characters in an entry name are escaped (a newline becomes `\n`) before the reason reaches the build log and `UploadFileFail`, so a crafted name cannot add lines to the log the editor shows.
 
 #### Extension Whitelist
 
@@ -360,7 +366,7 @@ docker run -v openplc-runtime-data:/var/run/runtime ...
 **Official Image:** `ghcr.io/autonomy-logic/openplc-runtime:latest`
 
 **Security Features:**
-- Based on Debian bookworm-slim (minimal attack surface)
+- Based on the OpenPLC runtime base image (Debian trixie), pinned by digest (see [Docker](DOCKER.md#base-image))
 - Regular updates via CI/CD
 - Multi-architecture support
 - Signed images (GitHub Container Registry)

@@ -8,12 +8,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../drivers/plugin_driver.h"
+#include "command_line.h"
 #include "debug_handler.h"
 #include "plc_state_manager.h"
 #include "plc_switch.h"
@@ -25,6 +26,15 @@
 extern volatile sig_atomic_t keep_running;
 
 static plugin_driver_t *g_plugin_driver = NULL;
+
+/* Reply on the command socket, whole; a client gone meanwhile yields EPIPE, not SIGPIPE. */
+static void send_reply(int client_fd, const char *reply, size_t len)
+{
+    if (send_command_reply(client_fd, reply, len) != 0)
+    {
+        log_error("Error writing on unix socket: %s", strerror(errno));
+    }
+}
 
 /* How long run_transition waits for the landing before reconciling with
  * the mode switch, and how often it polls. Bound comes from
@@ -58,7 +68,7 @@ static bool run_transition(PLCState target)
     for (int waited_ms = 0; plc_state_is_transitioning() && waited_ms < LANDING_WAIT_MS;
          waited_ms += LANDING_POLL_MS)
     {
-        struct timespec poll = { .tv_sec = 0, .tv_nsec = LANDING_POLL_MS * 1000000L };
+        struct timespec poll = {.tv_sec = 0, .tv_nsec = LANDING_POLL_MS * 1000000L};
         nanosleep(&poll, NULL);
     }
 
@@ -170,28 +180,6 @@ bool plc_begin_transition(PLCState target)
 bool plc_complete_claimed_transition_async(PLCState target)
 {
     return spawn_transition_worker(target);
-}
-
-// helper: read one line terminated by '\n' from a socket
-static ssize_t read_line(int fd, char *buffer, size_t max_length)
-{
-    size_t total_read = 0;
-    char ch;
-    while (total_read < max_length - 1)
-    {
-        ssize_t bytes_read = read(fd, &ch, 1);
-        if (bytes_read <= 0)
-        {
-            return bytes_read; // error or connection closed
-        }
-        if (ch == '\n')
-        {
-            break; // end of line
-        }
-        buffer[total_read++] = ch;
-    }
-    buffer[total_read] = '\0'; // null-terminate the string
-    return total_read;
 }
 
 static void format_status_response(char *response, size_t response_size)
@@ -400,7 +388,7 @@ void handle_unix_socket_commands(const char *command, char *response, size_t res
         // NOTE: This handler is BLOCKING -- plugin commands like EtherCAT scan
         // may take several seconds. The unix socket thread is single-client,
         // so the caller must wait for the response.
-        const char *rest = &command[11];
+        const char *rest  = &command[11];
         const char *colon = strchr(rest, ':');
         if (!colon || !g_plugin_driver)
         {
@@ -410,7 +398,7 @@ void handle_unix_socket_commands(const char *command, char *response, size_t res
         else
         {
             // Extract plugin name
-            size_t name_len = colon - rest;
+            size_t name_len      = colon - rest;
             char plugin_name[64] = {0};
             if (name_len >= sizeof(plugin_name))
                 name_len = sizeof(plugin_name) - 1;
@@ -488,19 +476,23 @@ void *unix_socket_thread(void *arg)
 
         while (keep_running)
         {
-            ssize_t bytes_read = read_line(client_fd, command_buffer, COMMAND_BUFFER_SIZE);
-            if (bytes_read > 0)
+            ssize_t bytes_read = read_command_line(client_fd, command_buffer, COMMAND_BUFFER_SIZE);
+            if (bytes_read == COMMAND_LINE_TOO_LONG)
+            {
+                log_error("Unix socket command longer than %d bytes discarded",
+                          COMMAND_BUFFER_SIZE - 1);
+                const char reply[] = UNIX_SOCKET_TOO_LONG_REPLY;
+                send_reply(client_fd, reply, sizeof(reply) - 1);
+            }
+            else if (bytes_read > 0)
             {
                 // Handle the command
                 char response[MAX_RESPONSE_SIZE] = {0};
                 handle_unix_socket_commands(command_buffer, response, MAX_RESPONSE_SIZE);
-                if (strlen(response) > 0)
+                size_t response_len = strlen(response);
+                if (response_len > 0)
                 {
-                    ssize_t bytes_written = write(client_fd, response, strlen(response));
-                    if (bytes_written <= 0)
-                    {
-                        log_error("Error writing on unix socket: %s", strerror(errno));
-                    }
+                    send_reply(client_fd, response, response_len);
                 }
             }
             else if (bytes_read == 0)

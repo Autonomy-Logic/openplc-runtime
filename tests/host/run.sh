@@ -31,6 +31,7 @@ TESTS=(
   "tests/host/test_hmi_host_units.cpp:core/src/drivers/plugins/native/hmi/hmi_wire.c:core/src/drivers/plugins/native/hmi/hmi_values.c:core/src/drivers/plugins/native/hmi/hmi_codec.c"
   "tests/host/test_plugin_seal.cpp:core/src/drivers/vpp_plugin_seal.c"
   "tests/host/test_plc_switch_gate.cpp:core/src/plc_app/plc_switch.c"
+  "tests/host/test_command_line.cpp:core/src/plc_app/command_line.c"
 )
 
 failures=0

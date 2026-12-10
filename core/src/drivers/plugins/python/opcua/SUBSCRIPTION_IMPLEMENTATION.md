@@ -43,12 +43,12 @@ The plugin now supports subscriptions via asyncua's built-in subscription handli
 from datetime import datetime, timezone
 from asyncua import ua
 
-# Create DataValue with timestamps
-data_value = ua.DataValue(
-    Value=ua.Variant(opcua_value, expected_type),
-    StatusCode_=ua.StatusCode(ua.StatusCodes.Good),
-    SourceTimestamp=self._cycle_timestamp,  # PLC cycle time
-    ServerTimestamp=datetime.now(timezone.utc)
+# Create DataValue with timestamps (opcua_utils.make_data_value)
+data_value = make_data_value(
+    ua.Variant(opcua_value, expected_type),
+    ua.StatusCode(ua.StatusCodes.Good),
+    self._cycle_timestamp,  # PLC cycle time
+    datetime.now(timezone.utc),
 )
 
 # Use write_attribute_value for optimal subscription triggering

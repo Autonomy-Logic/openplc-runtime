@@ -123,8 +123,27 @@ for f in "$HMI_OUT/client"/*; do
     seal_file "client/$(basename "$f")"
 done
 mv "$SEAL_TMP" "$HMI_OUT/hmi.seal"
+
+# Windows does not rename the folder of a loaded plugin: the file is moved out of
+# it first, and put back when the folder still cannot be renamed.
+move_aside_on_windows() {
+    rm -f "$HMI_DEST.plugin.old"
+    [ -d "$HMI_DEST" ] || return 0
+    mv "$HMI_DEST" "$HMI_DEST.old" 2> /dev/null && return 0
+    mv "$HMI_DEST/libhmi_plugin.so" "$HMI_DEST.plugin.old"
+    if ! mv "$HMI_DEST" "$HMI_DEST.old"; then
+        mv "$HMI_DEST.plugin.old" "$HMI_DEST/libhmi_plugin.so"
+        echo "[ERROR] Cannot replace $HMI_DEST: the installed HMI is kept." >&2
+        exit 5
+    fi
+    rm -f "$HMI_DEST.plugin.old"
+}
+
 rm -rf "$HMI_DEST.old"
-[ -d "$HMI_DEST" ] && mv "$HMI_DEST" "$HMI_DEST.old"
+case "$(uname -s)" in
+    CYGWIN* | MSYS* | MINGW*) move_aside_on_windows ;;
+    *) [ -d "$HMI_DEST" ] && mv "$HMI_DEST" "$HMI_DEST.old" ;;
+esac
 mv "$HMI_OUT" "$HMI_DEST"
 rm -rf "$HMI_DEST.old"
 echo "[INFO] HMI plugin built and sealed ($SRC_COUNT manifest sources)"

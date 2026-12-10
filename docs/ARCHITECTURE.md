@@ -47,6 +47,7 @@ The two processes communicate via Unix domain sockets:
 - **Purpose:** Command and control (start, stop, status)
 - **Protocol:** Text-based commands with synchronous responses
 - **Implementation:** `core/src/plc_app/unix_socket.c` (server), `webserver/unixclient.py` (client)
+- **Line limit:** a command is one line of at most 8,191 bytes (`COMMAND_BUFFER_SIZE` - 1). A longer line is discarded and answered `COMMAND:ERROR_TOO_LONG`; the client refuses one before sending it. A line cut by the client closing before its `\n` is dropped, never run. Each reply is sent whole, retrying a partial send. After a timeout or a reply out of step, the client reopens the connection so a late reply is never read as the next answer.
 
 ### Log Socket
 - **Path:** `/run/runtime/log_runtime.socket`
@@ -219,7 +220,7 @@ The runtime supports dynamically loaded plugins for hardware I/O:
 ### File Upload Security
 - ZIP file validation (path traversal, size limits, compression ratio)
 - Disallowed extensions: .exe, .dll, .sh, .bat, .js, .vbs, .scr
-- Maximum file size: 10 MB per file, 50 MB total
+- Maximum file size: 128 MB per file, 512 MB total
 - macOS metadata stripped during extraction
 
 **Implementation:** `webserver/plcapp_management.py`, `webserver/credentials.py`

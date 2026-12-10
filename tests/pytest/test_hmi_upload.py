@@ -289,3 +289,18 @@ def test_stale_stash_is_discarded(tmp_path: Path) -> None:
     assert not stale.exists()
     assert not (generated / "hmi").exists()
     assert os.listdir(generated) == ["program.cpp"]
+
+
+def test_plan_from_zip_reads_the_manifest_with_a_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    sizes: list = []
+    original = zipfile.ZipExtFile.read
+
+    def spy(self, n=-1):
+        sizes.append(n)
+        return original(self, n)
+
+    blob = _zip({"program.cpp": "", "hmi/manifest.json": REMOVE})
+    _, valid = analyze_zip(blob)
+    monkeypatch.setattr(zipfile.ZipExtFile, "read", spy)
+    hmi_upload.plan_from_zip(blob, extracted_names(valid))
+    assert sizes and all(0 <= n <= hmi_upload.MANIFEST_MAX_BYTES + 1 for n in sizes)

@@ -1314,8 +1314,10 @@ static int prepare_socket_dir(void)
         return -1;
     }
     struct stat st;
-    const bool ok = fstat(dfd, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() &&
-                    fchmod(dfd, S_IRWXU) == 0;
+    bool ok = fstat(dfd, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid();
+#if !defined(__CYGWIN__)
+    ok = ok && fchmod(dfd, S_IRWXU) == 0;
+#endif
     close(dfd);
     if (!ok)
         hmi_log(LOG_ERROR, "%s is not a private directory of this user", HMI_SOCKET_DIR);
@@ -1359,13 +1361,16 @@ static int start_thread(pthread_t *t, void *(*fn)(void *))
     pthread_attr_t attr;
     if (pthread_attr_init(&attr) != 0)
         return -1;
+    int rc = 0;
+#if !defined(__CYGWIN__)
     struct sched_param sp;
     memset(&sp, 0, sizeof sp);
-    int rc = pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
+    rc = pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
     if (rc == 0)
         rc = pthread_attr_setschedpolicy(&attr, SCHED_OTHER);
     if (rc == 0)
         rc = pthread_attr_setschedparam(&attr, &sp);
+#endif
     if (rc == 0)
         rc = pthread_create(t, &attr, fn, NULL);
     pthread_attr_destroy(&attr);

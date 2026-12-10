@@ -6,6 +6,7 @@
 import ctypes
 import os
 import sys
+from datetime import datetime
 from typing import Any
 from asyncua import ua
 
@@ -22,6 +23,16 @@ except ImportError:
 
 # TIME-related datatypes that use IEC_TIMESPEC structure
 TIME_DATATYPES = frozenset(["TIME", "DATE", "TOD", "DT"])
+
+def make_data_value(
+    value: ua.Variant | None,
+    status: ua.StatusCode,
+    source_timestamp: datetime | None = None,
+    server_timestamp: datetime | None = None,
+) -> ua.DataValue:
+    """A DataValue with its status. By position: asyncua 2 renamed the StatusCode_ field."""
+    return ua.DataValue(value, status, source_timestamp, server_timestamp)
+
 
 def default_for_opcua(datatype: str) -> Any:
     """The OPC-UA-side representation of "nothing to report" for a type."""

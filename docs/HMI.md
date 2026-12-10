@@ -78,6 +78,10 @@ cannot serve leaves the HMI out of date.
 - flags: `-std=c11 -Wall -Wextra`, position independent;
 - output: `build/hmi/libhmi_plugin.so`; `hmi/client/*` is copied to `build/hmi/client/`. The build
   goes to `build/hmi.new` and replaces `build/hmi` only when it succeeds;
+- on Windows (`uname -s` CYGWIN, MSYS or MINGW) the folder of a loaded plugin cannot be renamed: when the
+  rename of `build/hmi` fails, the old `libhmi_plugin.so` is moved out of the folder and the rename is
+  tried again; when that fails too, the file is put back and the build fails with the installed HMI
+  as it was. Other platforms rename the folder once, as before;
 - a failed build (program or HMI) changes nothing on the device: the PLC is not stopped, the running
   program's `.so` is not replaced and the installed HMI stays;
 - seal: `build/hmi/hmi.seal`, one line per file, `<sha256 hex>  <path relative to build/hmi>`, covering
@@ -109,6 +113,8 @@ text without a NUL. The host converts between it and the STruC++ debug format of
   a real directory of the same user, not a symlink) with mode 0700; the socket is removed in
   `stop_loop`. One connection at a time, from the web server, which connects only when the directory
   is owner-only and both belong to its own user.
+  On Windows (MSYS2) permission bits are not kept, so neither side sets or checks the
+  directory's mode there; the owner checks stay.
 - Viewers: OPEN carries the role and account the web server verified; OPENED answers at once. BUSY
   answers an allocation failure, an account name that is not printable UTF-8 (that viewer only; the
   connection stays) and a request queue overflow; there is no viewer limit.
@@ -137,6 +143,7 @@ text without a NUL. The host converts between it and the STruC++ debug format of
   is also sent after a SHOW and after writes, so the write count reaches the browser.
 - Logs: the number of viewers on every open and close, writes, refusals.
 - Threads run at the default priority (`SCHED_OTHER`, nice 0); PLC tasks keep `SCHED_FIFO`.
+  On Windows (MSYS2) they are created with the default thread attributes.
 - Stop: `stop_loop` joins both threads; no screen code runs in `plc_main`, so nothing can hold it.
 
 ## Wire protocol (web server <-> host)

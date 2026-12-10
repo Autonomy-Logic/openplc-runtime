@@ -156,3 +156,18 @@ def test_a_second_upload_is_refused_while_one_is_in_progress(busconfig_calls) ->
         app_module._upload_lock.release()
     assert result["UploadFileFail"] == "Another upload is in progress, please wait"
     assert busconfig_calls == []
+
+
+def test_an_ethercat_file_over_its_limit_is_refused(busconfig_calls, monkeypatch) -> None:
+    from webserver import app as app_module
+
+    monkeypatch.setattr(app_module, "ETHERCAT_JSON_MAX_BYTES", 1024)
+    result = _upload(
+        _program_zip(
+            {"program.st": "PROGRAM p END_PROGRAM", "conf/ethercat.json": "[" + " " * 2048 + "]"}
+        )
+    )
+
+    assert result["UploadFileFail"] == "conf/ethercat.json is over the 1 KB limit"
+    assert result["CompilationStatus"] == "FAILED"
+    assert busconfig_calls == []

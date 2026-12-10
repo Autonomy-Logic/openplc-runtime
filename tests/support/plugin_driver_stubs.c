@@ -171,6 +171,13 @@ __attribute__((weak)) int vpp_plugin_seal_verify(const char *path)
     return 0;
 }
 
+// Stub: plugin_seal_check (vpp_plugin_seal.c); weak, every path may be loaded.
+__attribute__((weak)) int plugin_seal_check(const char *path)
+{
+    (void)path;
+    return 0;
+}
+
 // Stub: plugin_manager_destroy (plcapp_manager.c)
 void plugin_manager_destroy(PluginManager *manager)
 {
@@ -243,12 +250,14 @@ void log_debug(const char *fmt, ...)
     (void)fmt;
 }
 
-void log_warn(const char *fmt, ...)
+// Weak, so a test can override it to observe the warnings.
+__attribute__((weak)) void log_warn(const char *fmt, ...)
 {
     (void)fmt;
 }
 
-void log_error(const char *fmt, ...)
+// Weak, so a test can override it to observe the errors.
+__attribute__((weak)) void log_error(const char *fmt, ...)
 {
     (void)fmt;
 }

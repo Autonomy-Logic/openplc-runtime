@@ -108,7 +108,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.13'
 
       - name: Install test dependencies
         run: |
@@ -169,9 +169,11 @@ jobs:
             tests/pytest/plugins/opcua/test_read_status.py \
             tests/pytest/plugins/opcua/test_logger_lifetime.py \
             tests/pytest/plugins/opcua/test_stop_lifecycle.py \
+            tests/pytest/plugins/opcua/test_handshake.py \
             tests/pytest/plugins/test_safe_buffer_access_invalidate.py \
             tests/pytest/plugins/test_vpp_license_delivery.py \
-            tests/pytest/plugins/test_vpp_sibling_delivery.py
+            tests/pytest/plugins/test_vpp_sibling_delivery.py \
+            tests/pytest/modbus_master/test_reconnect.py
 
   shell:
     name: Installer scripts
@@ -183,7 +185,12 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
           shellcheck -S warning install.sh scripts/install-docker.sh scripts/hardware-id.sh \
-            windows/provision-msys2.sh tests/integration/harness.sh
+            windows/provision-msys2.sh windows/install-msys2-packages.sh tests/integration/harness.sh
+          shellcheck -S warning -x scripts/verify-base-image.sh scripts/publish-plan.sh scripts/lib/*.sh tests/image/*.sh \
+            tests/image/fixtures/install/bin/* tests/image/fixtures/install/venv-tool tests/image/fixtures/install/linux-host.sh
+
+      - name: Image checks
+        run: bash tests/image/run.sh
 
       # The Windows installer ships a compiled runtime inside an MSYS2 tree, so
       # its callers must ask install.sh for the source build. install.sh does
