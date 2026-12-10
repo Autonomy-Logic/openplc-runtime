@@ -20,6 +20,7 @@ add_library(profinet_plugin SHARED
     ${CMAKE_CURRENT_SOURCE_DIR}/profinet_iomap.c
     ${OPENPLC_ROOT}/core/src/drivers/plugins/native/daemon_link/daemon_link.c
     ${OPENPLC_ROOT}/core/src/drivers/plugins/native/daemon_link/iec_io.c
+    ${OPENPLC_ROOT}/core/src/drivers/plugins/native/daemon_link/dlink_relay.c
     ${OPENPLC_ROOT}/core/src/drivers/plugins/native/cjson/cJSON.c
     ${OPENPLC_ROOT}/core/src/drivers/plugins/native/plugin_logger.c
     # Exports set_image_sizes, which is how this plugin declares it

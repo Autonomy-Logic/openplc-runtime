@@ -23,6 +23,7 @@ TEST_SOURCE_FILE("core/src/drivers/plugins/native/plugin_image_sizes.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/plugin_logger.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/daemon_link.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/iec_io.c")
+TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/dlink_relay.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/profinet/profinet_iomap.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/profinet/profinet_plugin.c")
 
@@ -31,6 +32,7 @@ int start_loop(void);
 void stop_loop(void);
 void cleanup(void);
 int get_stats(char *out, size_t out_size);
+int execute_command(const char *command_json, char *response, size_t response_size);
 
 #define SESSION_ID 0xC0FFEEull
 #define SAFE_WORD 0x1234
@@ -63,7 +65,7 @@ static char ctl_path[108], data_path[108], session_path[128], mapping_path[128];
 /* --- fake opennet ------------------------------------------------------------------------ */
 
 static atomic_int n_configure, n_start, n_stop;
-static atomic_bool started, alarm_pending;
+static atomic_bool started, alarm_pending, refuse_configure;
 
 static const char *opennet_reply(const char *line, char *buf, size_t buf_size)
 {
@@ -73,6 +75,8 @@ static const char *opennet_reply(const char *line, char *buf, size_t buf_size)
         return "{\"status\":\"success\",\"name\":\"opennet\",\"version\":\"0.0.1\",\"protocol\":1}";
     if (strstr(line, "\"configure\"")) {
         atomic_fetch_add(&n_configure, 1);
+        if (atomic_load(&refuse_configure))
+            return "{\"error\":\"pn0: no device\"}";
         return "{\"status\":\"success\",\"networks\":[]}";
     }
     if (strstr(line, "\"start\"")) {
@@ -192,10 +196,25 @@ static bool wait_stats(const char *text, int timeout_ms)
     return false;
 }
 
+static void feed_iops(uint8_t status, uint16_t word, uint8_t iops)
+{
+    const uint8_t in[4] = { status, (uint8_t)(word >> 8), (uint8_t)word, iops };
+    fake_daemon_set_inputs(in, sizeof(in));
+}
+
 static void feed(uint8_t status, uint16_t word)
 {
-    const uint8_t in[4] = { status, (uint8_t)(word >> 8), (uint8_t)word, 0x80 };
-    fake_daemon_set_inputs(in, sizeof(in));
+    feed_iops(status, word, 0x80);
+}
+
+static int count_logged(const char *text)
+{
+    int n = 0;
+    pthread_mutex_lock(&log_lock);
+    for (const char *p = logs; (p = strstr(p, text)) != NULL; p += strlen(text))
+        n++;
+    pthread_mutex_unlock(&log_lock);
+    return n;
 }
 
 static void write_mapping(int devices)
@@ -234,6 +253,7 @@ void setUp(void)
     atomic_store(&n_stop, 0);
     atomic_store(&started, false);
     atomic_store(&alarm_pending, false);
+    atomic_store(&refuse_configure, false);
     atomic_store(&last_word, -1);
     atomic_store(&n_plc_stop, 0);
     logs[0] = '\0';
@@ -345,21 +365,115 @@ void test_an_alarm_is_logged_with_device_slot_subslot_and_specifier(void)
     TEST_ASSERT_TRUE(wait_stats("\"last_alarm\":\"Diagnosis slot 5 subslot 0x0001\"", 2000));
 }
 
-void test_stats_fit_the_slot_and_an_unbindable_mapping_stops_the_plc(void)
+void test_an_unbindable_mapping_stops_the_networks_and_the_plc(void)
 {
-    write_mapping(40); /* 39 devices the bus configuration does not have */
+    write_mapping(2); /* one device the bus configuration does not have */
     TEST_ASSERT_EQUAL_INT(0, init(&args));
     TEST_ASSERT_EQUAL_INT(0, start_loop());
     for (int t = 0; t < 3000 && atomic_load(&n_plc_stop) == 0; t += 10)
         usleep(10000);
     TEST_ASSERT_EQUAL_INT(1, atomic_load(&n_plc_stop));
     TEST_ASSERT_TRUE(logged("is mapped but is not in the bus configuration"));
-    TEST_ASSERT_EQUAL_INT(1, atomic_load(&n_stop)); /* the networks it started are stopped */
+    TEST_ASSERT_EQUAL_INT(1, atomic_load(&n_stop));
+}
 
-    TEST_ASSERT_TRUE(wait_stats("\"devices_omitted\":", 2000));
+void test_stats_fit_the_slot_and_count_the_devices_left_out(void)
+{
+    write_mapping(40);
+    TEST_ASSERT_EQUAL_INT(0, init(&args));
+    TEST_ASSERT_EQUAL_INT(0, start_loop());
+    TEST_ASSERT_TRUE(wait_stats("\"devices_omitted\":", 3000));
     char stats[1024];
     TEST_ASSERT_EQUAL_INT(0, get_stats(stats, sizeof(stats)));
     TEST_ASSERT_EQUAL_CHAR('{', stats[0]);
     TEST_ASSERT_EQUAL_CHAR('}', stats[strlen(stats) - 1]);
     TEST_ASSERT_NOT_NULL(strstr(stats, "\"state\":\"degraded\""));
+    int listed = 0;
+    for (const char *p = stats; (p = strstr(p, "\"reference\"")) != NULL; p++)
+        listed++;
+    int omitted = atoi(strstr(stats, "\"devices_omitted\":") + strlen("\"devices_omitted\":"));
+    TEST_ASSERT_GREATER_THAN_INT(3, listed);
+    TEST_ASSERT_EQUAL_INT(40, listed + omitted);
+}
+
+void test_a_refused_bus_configuration_stops_the_plc_with_the_reason(void)
+{
+    atomic_store(&refuse_configure, true);
+    TEST_ASSERT_EQUAL_INT(0, init(&args));
+    TEST_ASSERT_EQUAL_INT(0, start_loop());
+    for (int t = 0; t < 3000 && atomic_load(&n_plc_stop) == 0; t += 10)
+        usleep(10000);
+    TEST_ASSERT_EQUAL_INT(1, atomic_load(&n_plc_stop));
+    TEST_ASSERT_TRUE(logged("opennet rejected the bus configuration: pn0: no device"));
+    TEST_ASSERT_EQUAL_INT(0, atomic_load(&n_start));
+}
+
+void test_the_alarm_poll_recovers_when_opennet_drops_its_connection(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, init(&args));
+    TEST_ASSERT_EQUAL_INT(0, start_loop());
+    TEST_ASSERT_TRUE(wait_logged("PROFINET device 'io-1' (network 'pn0') is running", 3000));
+
+    atomic_store(&fake_daemon_drop_clients, true);
+    usleep(200000);
+    atomic_store(&alarm_pending, true);
+    TEST_ASSERT_TRUE(wait_logged("Line break appears", 4000));
+    TEST_ASSERT_EQUAL_INT(1, atomic_load(&n_start)); /* the data kept flowing: no restart */
+}
+
+void test_a_network_without_a_data_session_is_reported_once_and_not_restarted(void)
+{
+    atomic_store(&fake_daemon_open_units, 0);
+    TEST_ASSERT_EQUAL_INT(0, init(&args));
+    TEST_ASSERT_EQUAL_INT(0, start_loop());
+    TEST_ASSERT_TRUE(wait_logged("PROFINET network 'pn0' has no data session in opennet", 3000));
+    usleep(2500000);
+    TEST_ASSERT_EQUAL_INT(1, atomic_load(&n_start));
+    TEST_ASSERT_EQUAL_INT(0, count_logged("opennet link lost"));
+    TEST_ASSERT_TRUE(wait_stats("\"state\":\"degraded\"", 1000));
+    TEST_ASSERT_EQUAL_INT(0, atomic_load(&n_plc_stop));
+}
+
+void test_a_link_that_keeps_going_silent_is_logged_once_and_retried_slower(void)
+{
+    atomic_store(&fake_daemon_feed_unit, 1); /* frames for a network that is not open */
+    TEST_ASSERT_EQUAL_INT(0, init(&args));
+    TEST_ASSERT_EQUAL_INT(0, start_loop());
+    usleep(5500000);
+    TEST_ASSERT_EQUAL_INT(1, count_logged("opennet link lost"));
+    TEST_ASSERT_LESS_OR_EQUAL_INT(3, atomic_load(&n_start));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(2, atomic_load(&n_start));
+    TEST_ASSERT_EQUAL_INT(0, atomic_load(&n_plc_stop));
+}
+
+void test_stop_returns_promptly_while_opennet_is_unreachable(void)
+{
+    fake_daemon_close_control();
+    TEST_ASSERT_EQUAL_INT(0, init(&args));
+    TEST_ASSERT_EQUAL_INT(0, start_loop());
+    TEST_ASSERT_TRUE(wait_logged("opennet link down, retrying", 2000));
+    uint64_t t0 = dlink_now_ms();
+    stop_loop();
+    TEST_ASSERT_LESS_THAN_UINT64(500, dlink_now_ms() - t0);
+}
+
+void test_a_submodule_with_bad_provider_status_gets_the_safe_value(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, init(&args));
+    TEST_ASSERT_EQUAL_INT(0, start_loop());
+    TEST_ASSERT_TRUE(wait_word(0xABCD, 2000));
+    feed_iops(DEVICE_OK, 0x7777, 0x00);
+    TEST_ASSERT_TRUE(wait_word(SAFE_WORD, 2000));
+    feed_iops(DEVICE_OK, 0x7777, 0x80);
+    TEST_ASSERT_TRUE(wait_word(0x7777, 2000));
+}
+
+void test_execute_command_forwards_a_line_to_opennet(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, init(&args));
+    char reply[256];
+    TEST_ASSERT_EQUAL_INT(0, execute_command("{\"command\":\"hello\"}", reply, sizeof(reply)));
+    TEST_ASSERT_NOT_NULL(strstr(reply, "\"name\":\"opennet\""));
+    TEST_ASSERT_EQUAL_INT(-1, execute_command("{\"command\":\"nope\"}", reply, sizeof(reply)));
+    TEST_ASSERT_NOT_NULL(strstr(reply, "\"error\""));
 }

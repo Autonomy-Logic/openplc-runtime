@@ -28,6 +28,7 @@ static char err[256];
 static const char *hello_reply;
 static bool started;
 static char commands[256]; /* commands received after hello, in order */
+static bool start_on_configure; /* another client starts the networks just before configure */
 
 static void note(const char *command)
 {
@@ -49,6 +50,8 @@ static const char *opennet_reply(const char *line, char *buf, size_t buf_size)
     }
     if (strstr(line, "\"configure\"")) {
         note("configure");
+        if (start_on_configure)
+            started = true;
         if (started)
             return "{\"error\":\"the networks are started; stop them first\"}";
         if (strstr(line, "bad.json"))
@@ -92,6 +95,7 @@ void setUp(void)
     snprintf(session_path, sizeof(session_path), "/tmp/onet-link-session-%ld.json", pid);
     hello_reply = "{\"status\":\"success\",\"name\":\"opennet\",\"version\":\"0.0.1\",\"protocol\":1}";
     started = false;
+    start_on_configure = false;
     commands[0] = '\0';
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT(0, fake_daemon_start(&OPENNET, ctl_path, data_path));
@@ -188,4 +192,19 @@ void test_open_data_receives_frames_and_drops_a_wrong_session(void)
 
     TEST_ASSERT_EQUAL_INT(0, onl_close_data(&lk, err, sizeof(err)));
     TEST_ASSERT_FALSE(atomic_load(&fake_daemon_feeding));
+}
+
+void test_only_a_refused_file_is_a_configure_refusal(void)
+{
+    char e[256];
+    dlink_session_t session;
+    TEST_ASSERT_EQUAL_INT(0, onl_read_session(session_path, &session, e, sizeof(e)));
+    TEST_ASSERT_EQUAL_INT(0, onl_connect(&lk, &session, e, sizeof(e)));
+    TEST_ASSERT_EQUAL_INT(ONL_REFUSED, onl_configure(&lk, "/tmp/bad.json", e, sizeof(e)));
+    TEST_ASSERT_NOT_NULL(strstr(e, "cycle_time_us 3000 is not valid"));
+
+    /* Started by someone else between the status and the configure: not the file's fault. */
+    start_on_configure = true;
+    TEST_ASSERT_EQUAL_INT(-1, onl_configure(&lk, "/tmp/good.json", e, sizeof(e)));
+    TEST_ASSERT_NOT_NULL(strstr(e, "another client started the networks"));
 }

@@ -10,6 +10,7 @@
 #include "unity.h"
 
 #include <pthread.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -184,4 +185,46 @@ void test_open_data_refuses_a_reply_without_the_profile_key(void)
     pthread_join(t, NULL);
     TEST_ASSERT_EQUAL_INT(-1, rc);
     TEST_ASSERT_NOT_NULL(strstr(err, "open-data refused"));
+}
+
+void test_a_call_without_a_reply_closes_the_control_connection(void)
+{
+    int sv[2];
+    TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sv));
+    lk.ctl_fd = sv[0];
+    peer = sv[1];
+    char *reply = NULL;
+    TEST_ASSERT_EQUAL_INT(-1, dlink_call(&lk, "{\"command\":\"status\"}", &reply, 50));
+    TEST_ASSERT_NULL(reply);
+    TEST_ASSERT_EQUAL_INT(-1, lk.ctl_fd);
+    TEST_ASSERT_EQUAL_INT(-1, dlink_call(&lk, "{\"command\":\"status\"}", &reply, 50));
+}
+
+void test_a_session_field_that_does_not_fit_is_named(void)
+{
+    FILE *fp = fopen(SESSION, "w");
+    TEST_ASSERT_NOT_NULL(fp);
+    fputs("{\"control\":\"unix:/run/x.sock\",\"busconfig\":\"", fp);
+    for (int i = 0; i < 600; i++)
+        fputc('b', fp);
+    fputs("\"}", fp);
+    fclose(fp);
+    dlink_session_t s;
+    char err[256];
+    TEST_ASSERT_EQUAL_INT(-1, dlink_read_session(&DASH, SESSION, &s, err, sizeof(err)));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(err, "'busconfig' is longer than 511 characters"), err);
+}
+
+void test_the_data_socket_is_created_for_its_owner_only(void)
+{
+    pthread_t t = control_pair("{\"status\":\"success\",\"networks\":[]}");
+    dlink_session_t s;
+    memset(&s, 0, sizeof(s));
+    char err[256] = "";
+    int rc = dlink_open_data(&lk, &s, "/tmp", err, sizeof(err));
+    pthread_join(t, NULL);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc, err);
+    struct stat st;
+    TEST_ASSERT_EQUAL_INT(0, stat(lk.data_path, &st));
+    TEST_ASSERT_EQUAL_HEX(0600, st.st_mode & 0777);
 }

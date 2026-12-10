@@ -26,6 +26,9 @@ atomic_int fake_daemon_frame_flags;
 atomic_int fake_daemon_frame_count;
 atomic_ullong fake_daemon_feed_session;
 atomic_int fake_daemon_outputs_seen;
+atomic_int fake_daemon_open_units;
+atomic_bool fake_daemon_drop_clients;
+atomic_bool fake_daemon_mute;
 
 static fake_daemon_config_t cfg;
 static char ctl_path[108], data_path[108];
@@ -72,7 +75,10 @@ static void reply_open(int fd, const char *line)
 
     char text[1024];
     int n = snprintf(text, sizeof(text), "{\"status\":\"success\",\"%s\":[", cfg.units_key);
-    for (int u = 0; u < cfg.units && n < (int)sizeof(text); u++)
+    int listed = atomic_load(&fake_daemon_open_units);
+    if (listed < 0)
+        listed = cfg.units;
+    for (int u = 0; u < listed && n < (int)sizeof(text); u++)
         n += snprintf(text + n, sizeof(text) - (size_t)n,
                       "%s{\"index\":%d,\"endpoint\":\"unix:%s\",\"session\":\"%016llx\"}",
                       u ? "," : "", u, data_path, (unsigned long long)cfg.session);
@@ -83,6 +89,8 @@ static void reply_open(int fd, const char *line)
 
 static void handle(int fd, const char *line)
 {
+    if (atomic_load(&fake_daemon_mute))
+        return;
     if (has_command(line, cfg.open_command)) {
         reply_open(fd, line);
         return;
@@ -133,6 +141,12 @@ static void *serve_control(void *arg)
         p[0] = (struct pollfd){ .fd = listen_fd, .events = count < MAX_CLIENTS ? POLLIN : 0 };
         for (int i = 0; i < count; i++)
             p[i + 1] = (struct pollfd){ .fd = clients[i].fd, .events = POLLIN };
+        if (atomic_exchange(&fake_daemon_drop_clients, false)) {
+            for (int i = 0; i < count; i++)
+                close(clients[i].fd);
+            count = 0;
+            continue;
+        }
         if (poll(p, (nfds_t)count + 1, 50) <= 0)
             continue;
         for (int i = count - 1; i >= 0; i--) {
@@ -261,6 +275,9 @@ int fake_daemon_start(const fake_daemon_config_t *config, const char *control, c
     atomic_store(&fake_daemon_frame_count, 1);
     atomic_store(&fake_daemon_feed_session, cfg.session);
     atomic_store(&fake_daemon_outputs_seen, 0);
+    atomic_store(&fake_daemon_open_units, -1);
+    atomic_store(&fake_daemon_drop_clients, false);
+    atomic_store(&fake_daemon_mute, false);
     inputs[0] = 0x01;
     inputs_len = 1;
     last_output_len = -1;

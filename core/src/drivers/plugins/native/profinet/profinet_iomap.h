@@ -29,6 +29,9 @@
 /* pn_iomap_bind result: the mapping cannot bind to this layout, so retrying cannot help. */
 #define PN_IOMAP_CONFIG_ERROR (-2)
 
+/** DataState bit of an IOPS octet: the submodule's data is good. */
+#define PN_IOPS_GOOD 0x80
+
 /** What a device's inputs do while the device is not exchanging valid data. */
 typedef enum { PN_SAFE_ZERO, PN_SAFE_FREEZE, PN_SAFE_VALUE } pn_safe_state_t;
 
@@ -74,6 +77,9 @@ typedef struct {
     void *plc_ptr; /* outputs: variable read under image_lock */
     int index;     /* inputs: element of the %I table */
     int bit;
+    bool has_iops;       /* inputs: the layout gives the submodule's provider status */
+    uint32_t iops_byte;  /* inputs: its octet in the input region */
+    uint64_t safe_value; /* inputs: the entry's safe_value */
 } pn_xfer_t;
 
 typedef struct {
@@ -120,7 +126,10 @@ int pn_iomap_bind(const pn_iomap_t *map, const cJSON *layout, plugin_runtime_arg
 /** Free the transfer lists of a bound map and zero it. */
 void pn_iomap_unbind(pn_bound_map_t *bound);
 
-/** Publish one device's inputs from an input frame into the %I image (lock-free). */
+/**
+ * Publish one device's inputs from an input frame into the %I image (lock-free). An input whose
+ * submodule reports a bad provider status takes the device's safe state instead of its data.
+ */
 void pn_iomap_publish_inputs(const pn_bound_device_t *dev, const uint8_t *payload,
                              plugin_runtime_args_t *args);
 

@@ -78,7 +78,17 @@ static int fake_int(int type, int index, int v)
     return 0;
 }
 static int fake_byte(int type, int index, int v) { (void)type; (void)index; (void)v; return 0; }
-static int fake_dint(int type, int index, unsigned int v) { (void)type; (void)index; (void)v; return 0; }
+static IEC_UDINT dint_vals[BUF];
+static IEC_UDINT *dint_ptrs[BUF];
+static int last_dint_index;
+static unsigned last_dint_value;
+static int fake_dint(int type, int index, unsigned int v)
+{
+    (void)type;
+    last_dint_index = index;
+    last_dint_value = v;
+    return 0;
+}
 static int fake_lint(int t, int i, unsigned long long v) { (void)t; (void)i; (void)v; return 0; }
 
 static pn_iomap_t map;
@@ -94,7 +104,13 @@ void setUp(void)
         for (int b = 0; b < 8; b++)
             bool_ptrs[i][b] = &bool_vals[i][b];
         int_ptrs[i] = &int_vals[i];
+        dint_ptrs[i] = &dint_vals[i];
     }
+    memset(dint_vals, 0, sizeof(dint_vals));
+    args.dint_input = dint_ptrs;
+    args.dint_output = dint_ptrs;
+    last_dint_index = -1;
+    last_dint_value = 0;
     args.bool_input = bool_ptrs;
     args.bool_output = bool_ptrs;
     args.int_input = int_ptrs;
@@ -138,6 +154,15 @@ static int load_device(const char *device_fields, const char *word_safe, const c
              "\"entries\":[" ENTRIES "]}]}]}",
              device_fields, word_safe, bit_safe);
     return load_text(json);
+}
+
+static int bind_text(const char *text)
+{
+    cJSON *layout = cJSON_Parse(text);
+    TEST_ASSERT_NOT_NULL(layout);
+    int rc = pn_iomap_bind(&map, layout, &args, &bound, err, sizeof(err));
+    cJSON_Delete(layout);
+    return rc;
 }
 
 static int bind_layout(void)
@@ -260,4 +285,86 @@ void test_safe_states_zero_freeze_and_value(void)
     pn_iomap_apply_safe_state(&map.networks[0].devices[0], &args);
     TEST_ASSERT_EQUAL_HEX16(0x1234, last_int_value);
     TEST_ASSERT_EQUAL_INT(1, last_bool_value);
+}
+
+/* One device with a 32-bit input at @p in_bit and a 32-bit output, on opennet network @p index. */
+static int bind_dwords(int index, int in_bit, int in_bits)
+{
+    char layout[1024];
+    snprintf(layout, sizeof(layout),
+             "{\"status\":\"success\",\"networks\":[{\"index\":%d,\"name\":\"pn0\",\"ready\":true,"
+             "\"input_bytes\":6,\"output_bytes\":4,\"entries\":["
+             "{\"device\":\"io-1\",\"kind\":\"device_status\",\"direction\":\"input\","
+             "\"bit_offset\":0,\"bit_length\":8},"
+             "{\"device\":\"io-1\",\"slot\":1,\"subslot\":1,\"kind\":\"data\",\"direction\":\"input\","
+             "\"bit_offset\":%d,\"bit_length\":%d},"
+             "{\"device\":\"io-1\",\"slot\":2,\"subslot\":1,\"kind\":\"data\",\"direction\":\"output\","
+             "\"bit_offset\":0,\"bit_length\":32}]}]}",
+             index, in_bit, in_bits);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(
+        0,
+        load_text("{\"version\":1,\"networks\":[{\"name\":\"pn0\",\"devices\":[{\"reference\":\"io-1\","
+                  "\"entries\":[{\"slot\":1,\"subslot\":1,\"direction\":\"input\",\"byte\":0,"
+                  "\"bit_length\":32,\"iec_location\":\"%ID3\"},"
+                  "{\"slot\":2,\"subslot\":1,\"direction\":\"output\",\"byte\":0,\"bit_length\":32,"
+                  "\"iec_location\":\"%QD5\"}]}]}]}"),
+        err);
+    return bind_text(layout);
+}
+
+void test_double_words_cross_the_wire_big_endian(void)
+{
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, bind_dwords(1, 8, 32), err);
+    const pn_bound_network_t *bn = &bound.networks[1];
+    const uint8_t in[6] = { 0x05, 0x12, 0x34, 0x56, 0x78, 0x00 };
+    pn_iomap_publish_inputs(&bn->devices[0], in, &args);
+    TEST_ASSERT_EQUAL_INT(3, last_dint_index);
+    TEST_ASSERT_EQUAL_HEX32(0x12345678, last_dint_value);
+
+    dint_vals[5] = 0xCAFEBABE;
+    uint8_t out[4] = { 0 };
+    pn_iomap_collect_outputs(bn, out, sizeof(out));
+    const uint8_t expected[4] = { 0xCA, 0xFE, 0xBA, 0xBE };
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, 4);
+}
+
+void test_a_layout_the_mapping_cannot_use_is_a_configuration_error(void)
+{
+    TEST_ASSERT_EQUAL_INT(PN_IOMAP_CONFIG_ERROR, bind_dwords(0, 8, 16));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(err, "byte 0 is outside the 2 byte(s) of input data"), err);
+
+    TEST_ASSERT_EQUAL_INT(PN_IOMAP_CONFIG_ERROR, bind_dwords(0, 12, 32));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(err, "at bit 12, not on an octet"), err);
+
+    TEST_ASSERT_EQUAL_INT(PN_IOMAP_CONFIG_ERROR, bind_dwords(0, 24, 32));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(err, "layout offset out of range"), err);
+
+    TEST_ASSERT_EQUAL_INT(PN_IOMAP_CONFIG_ERROR, bind_dwords(4, 8, 32));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(err, "first 4 networks of the bus configuration only"), err);
+
+    args.buffer_size = 3;
+    TEST_ASSERT_EQUAL_INT(PN_IOMAP_CONFIG_ERROR, bind_dwords(0, 8, 32));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(err, "%ID3 is outside the 3 element(s)"), err);
+}
+
+void test_an_input_whose_submodule_status_is_bad_takes_the_safe_state(void)
+{
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, load_device(",\"input_safe_state\":\"value\"",
+                                                 ",\"safe_value\":4660", ",\"safe_value\":1"),
+                                  err);
+    TEST_ASSERT_EQUAL_INT(0, bind_layout());
+    const pn_bound_device_t *bd = &bound.networks[0].devices[0];
+
+    /* slot 1 bad (IOPS at byte 3), slot 2 good (IOPS at byte 5) with its bit clear */
+    const uint8_t in[7] = { 0x05, 0xAA, 0xBB, 0x00, 0x00, 0x80, 0x80 };
+    pn_iomap_publish_inputs(bd, in, &args);
+    TEST_ASSERT_EQUAL_HEX16(0x1234, last_int_value);
+    TEST_ASSERT_EQUAL_INT(0, last_bool_value);
+
+    TEST_ASSERT_EQUAL_INT(0, load_device(",\"input_safe_state\":\"freeze\"", "", ""));
+    TEST_ASSERT_EQUAL_INT(0, bind_layout());
+    int_writes = 0;
+    pn_iomap_publish_inputs(&bound.networks[0].devices[0], in, &args);
+    TEST_ASSERT_EQUAL_INT(0, int_writes);
+    TEST_ASSERT_EQUAL_INT(1, bool_writes > 0);
 }

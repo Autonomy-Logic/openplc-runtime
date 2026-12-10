@@ -24,6 +24,7 @@
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/cjson/cJSON.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/daemon_link.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/iec_io.c")
+TEST_SOURCE_FILE("core/src/drivers/plugins/native/daemon_link/dlink_relay.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/plugin_image_sizes.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/plugin_logger.c")
 TEST_SOURCE_FILE("core/src/drivers/plugins/native/ethercat/etherdog_link.c")
@@ -246,7 +247,7 @@ void test_relay_reconnects_and_warns_when_etherdog_goes_quiet(void)
 
     stop_loop();
     pthread_mutex_lock(&warn_lock);
-    TEST_ASSERT_NOT_NULL(strstr(warnings, "master 0 sent no data for 1 s"));
+    TEST_ASSERT_NOT_NULL(strstr(warnings, "master '0' sent no data for 1 s"));
     pthread_mutex_unlock(&warn_lock);
 }
 
@@ -322,7 +323,7 @@ void test_an_unmapped_master_does_not_hide_a_silent_mapped_one(void)
     TEST_ASSERT_TRUE(wait_for(&n_start, 2, 4000));
     stop_loop();
     pthread_mutex_lock(&warn_lock);
-    TEST_ASSERT_NOT_NULL(strstr(warnings, "master 0 sent no data for 1 s"));
+    TEST_ASSERT_NOT_NULL(strstr(warnings, "master '0' sent no data for 1 s"));
     pthread_mutex_unlock(&warn_lock);
 }
 

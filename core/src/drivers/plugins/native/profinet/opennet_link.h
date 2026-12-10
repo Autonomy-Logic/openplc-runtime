@@ -14,7 +14,7 @@
 #include "cJSON.h"
 #include "daemon_link/daemon_link.h"
 
-/** Default location of the session file the webserver writes before starting plc_main. */
+/** Default location of the session file that tells the plugin where opennet is. */
 #define ONL_SESSION_FILE "/run/runtime/opennet.json"
 /** Protocol version of opennet's control and data channels this client speaks. */
 #define ONL_PROTOCOL 1
@@ -45,7 +45,10 @@ int onl_connect(dlink_t *link, const dlink_session_t *session, char *err, size_t
 int onl_request(dlink_t *link, const char *command, cJSON *params, int timeout_ms, cJSON **reply,
                 char *err, size_t err_size);
 
-/** Load @p busconfig, stopping the networks first when they are started. */
+/**
+ * Load @p busconfig, stopping the networks first when they are started. Returns ONL_REFUSED only
+ * when opennet refused the file itself; a failed stop or a start by another client is -1.
+ */
 int onl_configure(dlink_t *link, const char *busconfig, char *err, size_t err_size);
 
 int onl_start(dlink_t *link, char *err, size_t err_size);

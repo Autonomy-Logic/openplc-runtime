@@ -158,19 +158,6 @@ done:
 
 /* --- binding ------------------------------------------------------------------------------ */
 
-static const cJSON *find_layout_master(const cJSON *layout, const char *name)
-{
-    const cJSON *masters = cJSON_GetObjectItemCaseSensitive(layout, "masters");
-    const cJSON *m;
-    cJSON_ArrayForEach(m, masters)
-    {
-        const cJSON *n = cJSON_GetObjectItemCaseSensitive(m, "name");
-        if (cJSON_IsString(n) && strcmp(n->valuestring, name) == 0)
-            return m;
-    }
-    return NULL;
-}
-
 /* The layout entry for @p me; *matches counts every entry with its key. */
 static const cJSON *find_layout_entry(const cJSON *lm, const ecat_iomap_entry_t *me, int *matches)
 {
@@ -194,16 +181,6 @@ static const cJSON *find_layout_entry(const cJSON *lm, const ecat_iomap_entry_t 
     return found;
 }
 
-/* A process image size from the layout: a number from 0 to what one data frame carries. */
-static int read_image_bytes(const cJSON *lm, const char *field, uint32_t *out)
-{
-    const cJSON *v = cJSON_GetObjectItemCaseSensitive(lm, field);
-    if (!cJSON_IsNumber(v) || v->valuedouble < 0 || v->valuedouble > (double)EDL_MAX_PAYLOAD)
-        return -1;
-    *out = (uint32_t)v->valuedouble;
-    return 0;
-}
-
 void ecat_iomap_unbind(ecat_bound_map_t *bound)
 {
     for (int i = 0; i < ECAT_IOMAP_MAX_MASTERS; i++) {
@@ -219,14 +196,14 @@ static int bind_masters(const ecat_iomap_t *map, const cJSON *layout, plugin_run
 
     for (int mi = 0; mi < map->master_count; mi++) {
         const ecat_iomap_master_t *mm = &map->masters[mi];
-        const cJSON *lm = find_layout_master(layout, mm->name);
+        const cJSON *lm = iec_io_layout_unit(layout, "masters", mm->name);
         if (lm == NULL) {
             snprintf(err, err_size, "master '%s' is mapped but not running in EtherDOG", mm->name);
             return -1;
         }
-        const cJSON *idx = cJSON_GetObjectItemCaseSensitive(lm, "index");
+        const int idx = iec_io_layout_index(lm);
         const cJSON *ready = cJSON_GetObjectItemCaseSensitive(lm, "ready");
-        if (!cJSON_IsNumber(idx) || idx->valueint < 0 || idx->valueint >= ECAT_IOMAP_MAX_MASTERS) {
+        if (idx < 0 || idx >= ECAT_IOMAP_MAX_MASTERS) {
             snprintf(err, err_size, "master '%s': invalid index in layout", mm->name);
             return ECAT_IOMAP_CONFIG_ERROR;
         }
@@ -235,15 +212,14 @@ static int bind_masters(const ecat_iomap_t *map, const cJSON *layout, plugin_run
             continue;
         }
 
-        ecat_bound_master_t *bm = &out->masters[idx->valueint];
+        ecat_bound_master_t *bm = &out->masters[idx];
         if (bm->active) {
-            snprintf(err, err_size, "master '%s': layout index %d is bound twice", mm->name,
-                     idx->valueint);
+            snprintf(err, err_size, "master '%s': layout index %d is bound twice", mm->name, idx);
             return ECAT_IOMAP_CONFIG_ERROR;
         }
         bm->active = true;
-        if (read_image_bytes(lm, "output_bytes", &bm->output_bytes) != 0 ||
-            read_image_bytes(lm, "input_bytes", &bm->input_bytes) != 0) {
+        if (iec_io_layout_bytes(lm, "output_bytes", EDL_MAX_PAYLOAD, &bm->output_bytes) != 0 ||
+            iec_io_layout_bytes(lm, "input_bytes", EDL_MAX_PAYLOAD, &bm->input_bytes) != 0) {
             snprintf(err, err_size,
                      "master '%s': the layout's process image size is missing or larger than the "
                      "%u bytes a data frame carries",
@@ -297,12 +273,8 @@ static int bind_masters(const ecat_iomap_t *map, const cJSON *layout, plugin_run
                 snprintf(err, err_size, "%s: layout offset out of range", me->iec_location);
                 return ECAT_IOMAP_CONFIG_ERROR;
             }
-            const uint32_t reach = iec_io_table_reach(&me->loc, args);
-            if (me->loc.byte_index < 0 || (uint32_t)me->loc.byte_index >= reach) {
-                snprintf(err, err_size, "%s is outside the %u element(s) that area has",
-                         me->iec_location, reach);
+            if (iec_io_check_reach(&me->loc, me->iec_location, args, err, err_size) != 0)
                 return ECAT_IOMAP_CONFIG_ERROR;
-            }
 
             ecat_xfer_t x = {
                 .bit_offset = (uint32_t)bit_offset,

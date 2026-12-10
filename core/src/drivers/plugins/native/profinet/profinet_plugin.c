@@ -6,10 +6,9 @@
  * @brief PROFINET client plugin: relays process data between opennet and the image tables.
  *
  * The IO-Controller is opennet, a separate process:
- *   start_loop: spawn the relay and the poll thread
- *   relay:      bring the link up (connect, configure, start, bind the layout to
- *               profinet_iomapping.json, open the data sessions); then per input frame publish
- *               %I through the journal, read %Q under image_lock and answer with an output frame
+ *   start_loop: start the shared relay (daemon_link/dlink_relay.h) and the poll thread
+ *   relay:      this file gives it the setup (configure, start, bind the layout to
+ *               profinet_iomapping.json) and the per-frame copies between frames and image
  *   poll:       fetch opennet's alarms and device states, log them, render the statistics
  *   stop_loop:  stop both threads, close the sessions and stop the networks
  * While opennet is unreachable or a device is not exchanging valid data, the mapped inputs go
@@ -20,7 +19,6 @@
 #define _GNU_SOURCE
 #endif
 
-#include <libgen.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -29,27 +27,21 @@
 #include <unistd.h>
 
 #include "cJSON.h"
+#include "daemon_link/dlink_relay.h"
 #include "opennet_link.h"
 #include "plugin_logger.h"
 #include "plugin_types.h"
 #include "profinet_iomap.h"
 
-/* link_up result: the configuration cannot run on this bus, so retrying cannot help. */
-#define LINK_CONFIG_ERROR (-3)
-
-#define RECV_TIMEOUT_MS 100
-#define SILENCE_RECONNECT_MS 1000
-#define RECONNECT_BACKOFF_MS 1000
 #define READY_TIMEOUT_MS 5000
 #define POLL_INTERVAL_MS 500
 #define POLL_SLICE_MS 50
-/* Size of the slot the runtime gives each plugin in the STATS reply. */
-#define STATS_SIZE 1024
+#define POLL_TIMEOUT_MS 5000
 
 /** Run-time state of one mapped device, indexed by its ordinal in the mapping. */
 typedef struct {
-    atomic_int up;       /* relay: 1 exchanging valid data, 0 not, -1 no frame seen yet */
-    atomic_uint missed;  /* relay: input frames in which the device had no valid data */
+    atomic_int up;      /* relay: 1 exchanging valid data, 0 not, -1 no frame seen yet */
+    atomic_uint missed; /* relay: input frames in which the device had no valid data */
     /* poll thread only */
     char state[20];
     char mac[18];
@@ -65,36 +57,21 @@ typedef struct {
 
 static plugin_logger_t g_logger;
 static plugin_runtime_args_t g_args;
-static char g_session_file[256] = ONL_SESSION_FILE;
+static dlink_relay_t g_relay = DLINK_RELAY_INITIALIZER;
 static pn_iomap_t g_map;
 static pn_bound_map_t g_bound;
 static bool g_have_map = false;
 static device_rt_t *g_dev; /* g_map.device_total elements */
 static network_rt_t g_net[PN_IOMAP_MAX_NETWORKS];
 
-static dlink_t g_link; /* relay thread */
-static atomic_bool g_linked = false;
-static int g_relay_priority = DLINK_DEFAULT_RELAY_PRIORITY;
-static uint8_t *g_rx_frame;
-static size_t g_rx_frame_size;
-static uint8_t *g_out_payload;
-
-static pthread_t g_relay, g_poll;
-static atomic_bool g_running = false;
-static bool g_threads_started = false;
+static pthread_t g_poll;
+static bool g_poll_started = false;
+static atomic_bool g_poll_ok = false; /* the poll thread's last exchange with opennet worked */
 
 static pthread_mutex_t g_stats_lock = PTHREAD_MUTEX_INITIALIZER;
-static char g_stats[STATS_SIZE] = "{\"state\":\"stopped\"}";
-static char g_down_reason[200]; /* why the link is down; under g_stats_lock */
+static char g_stats[PLUGIN_STATS_SLOT_SIZE] = "{\"state\":\"stopped\"}";
 
-/* --- link ---------------------------------------------------------------------------------- */
-
-static void set_down_reason(const char *reason)
-{
-    pthread_mutex_lock(&g_stats_lock);
-    snprintf(g_down_reason, sizeof(g_down_reason), "%s", reason);
-    pthread_mutex_unlock(&g_stats_lock);
-}
+/* --- relay callbacks ----------------------------------------------------------------------- */
 
 /* The highest controller.task_priority of the bus configuration, 0 when it gives none. */
 static int busconfig_priority(const char *path)
@@ -117,152 +94,96 @@ static int busconfig_priority(const char *path)
     return priority;
 }
 
-static void free_relay_buffers(void)
-{
-    free(g_rx_frame);
-    free(g_out_payload);
-    g_rx_frame = NULL;
-    g_out_payload = NULL;
-    g_rx_frame_size = 0;
-}
-
-/* Allocate the relay's frame and output buffers for the largest bound region each way. */
-static int size_relay_buffers(char *err, size_t err_size)
-{
-    size_t max_in = 0;
-    size_t max_out = 0;
-    for (int i = 0; i < PN_IOMAP_MAX_NETWORKS; i++) {
-        const pn_bound_network_t *n = &g_bound.networks[i];
-        if (!n->active)
-            continue;
-        if (n->input_bytes > max_in)
-            max_in = n->input_bytes;
-        if (n->output_bytes > max_out)
-            max_out = n->output_bytes;
-    }
-    free_relay_buffers();
-    g_rx_frame_size = DLINK_FRAME_HEADER + max_in;
-    g_rx_frame = malloc(g_rx_frame_size);
-    g_out_payload = malloc(max_out > 0 ? max_out : 1u);
-    if (g_rx_frame == NULL || g_out_payload == NULL ||
-        dlink_reserve_outputs(&g_link, max_out) != 0) {
-        free_relay_buffers();
-        snprintf(err, err_size, "out of memory for the relay buffers (%zu input, %zu output bytes)",
-                 max_in, max_out);
-        return -1;
-    }
-    return 0;
-}
-
 /* Fetch the layout and bind it, waiting for networks that are still starting. */
-static int bind_layout(char *err, size_t err_size)
+static int bind_layout(dlink_relay_t *relay, char *err, size_t err_size)
 {
     for (int waited = 0;; waited += 100) {
         cJSON *layout = NULL;
-        if (onl_layout(&g_link, &layout, err, err_size) != 0)
+        if (onl_layout(&relay->link, &layout, err, err_size) != 0)
             return -1;
         int rc = pn_iomap_bind(&g_map, layout, &g_args, &g_bound, err, err_size);
         cJSON_Delete(layout);
         if (rc == 0)
             return 0;
         if (rc == PN_IOMAP_CONFIG_ERROR)
-            return LINK_CONFIG_ERROR;
-        if (waited >= READY_TIMEOUT_MS || !atomic_load(&g_running))
+            return DLINK_RELAY_CONFIG_ERROR;
+        if (waited >= READY_TIMEOUT_MS || !dlink_relay_running(relay))
             return -1;
         dlink_sleep_ms(100);
     }
 }
 
-/* Connect, load the bus configuration, start the networks, bind and open the data sessions. */
-static int link_up(char *err, size_t err_size)
+/* Prefix @p err with what opennet refused. */
+static void explain_refusal(const char *what, char *err, size_t err_size)
 {
-    dlink_session_t session;
-    int rc = onl_read_session(g_session_file, &session, err, err_size);
+    char reason[300];
+    snprintf(reason, sizeof(reason), "%s", err);
+    snprintf(err, err_size, "%s: %s", what, reason);
+}
+
+/* Load the bus configuration, start the networks and bind the mapping to their layout. */
+static int relay_setup(dlink_relay_t *relay, const dlink_session_t *session, char *err,
+                       size_t err_size)
+{
+    if (session->busconfig[0] == '\0') {
+        snprintf(err, err_size, "the session file %s names no bus configuration",
+                 relay->session_file);
+        return -1;
+    }
+    int rc = onl_configure(&relay->link, session->busconfig, err, err_size);
+    if (rc == ONL_REFUSED) {
+        explain_refusal("opennet rejected the bus configuration", err, err_size);
+        return DLINK_RELAY_CONFIG_ERROR;
+    }
+    if (rc != 0 || !dlink_relay_running(relay))
+        return -1;
+    relay->priority = dlink_relay_priority(busconfig_priority(session->busconfig));
+
+    rc = onl_start(&relay->link, err, err_size);
+    if (rc == ONL_REFUSED)
+        explain_refusal("opennet could not start the networks", err, err_size);
+    if (rc != 0 || !dlink_relay_running(relay))
+        return -1;
+    rc = bind_layout(relay, err, err_size);
     if (rc != 0)
         return rc;
-    if (session.busconfig[0] == '\0') {
-        snprintf(err, err_size, "the session file %s names no bus configuration", g_session_file);
-        return -1;
-    }
-    if (onl_connect(&g_link, &session, err, err_size) != 0)
-        return -1;
-
-    bool started = false;
-    rc = onl_configure(&g_link, session.busconfig, err, err_size);
-    if (rc == ONL_REFUSED) {
-        char reason[300];
-        snprintf(reason, sizeof(reason), "%s", err);
-        snprintf(err, err_size, "opennet rejected the bus configuration: %s", reason);
-        rc = LINK_CONFIG_ERROR;
-    }
-    if (rc != 0)
-        goto fail;
-    g_relay_priority = dlink_relay_priority(busconfig_priority(session.busconfig));
-
-    rc = onl_start(&g_link, err, err_size);
-    if (rc != 0) {
-        if (rc == ONL_REFUSED) {
-            char reason[300];
-            snprintf(reason, sizeof(reason), "%s", err);
-            snprintf(err, err_size, "opennet could not start the networks: %s", reason);
-        }
-        rc = -1;
-        goto fail;
-    }
-    started = true;
-    rc = bind_layout(err, err_size);
-    if (rc != 0)
-        goto fail;
-
-    char dir_buf[256];
-    snprintf(dir_buf, sizeof(dir_buf), "%s", g_session_file);
-    rc = -1;
-    if (dlink_open_data(&g_link, &session, dirname(dir_buf), err, err_size) != 0)
-        goto fail;
-    if (size_relay_buffers(err, err_size) != 0) {
-        rc = LINK_CONFIG_ERROR;
-        goto fail;
-    }
     for (int i = 0; i < PN_IOMAP_MAX_NETWORKS; i++) {
         const pn_bound_network_t *n = &g_bound.networks[i];
-        if (n->active)
+        dlink_relay_unit_t *u = &relay->units[i];
+        u->active = n->active;
+        u->input_bytes = n->input_bytes;
+        u->output_bytes = n->output_bytes;
+        snprintf(u->name, sizeof(u->name), "%s", n->name);
+    }
+    return 0;
+}
+
+static void relay_linked(dlink_relay_t *relay)
+{
+    for (int i = 0; i < PN_IOMAP_MAX_NETWORKS; i++) {
+        const pn_bound_network_t *n = &g_bound.networks[i];
+        if (relay->units[i].active)
             plugin_logger_info(&g_logger,
                                "Network '%s': %d device(s), %d output(s) bound (regions %u/%u bytes)",
                                n->name, n->device_count, n->output_count, n->input_bytes,
                                n->output_bytes);
     }
-    atomic_store(&g_linked, true);
-    return 0;
-
-fail:
-    /* Networks started for a configuration that cannot run: stop them before giving up. */
-    if (rc == LINK_CONFIG_ERROR && started) {
-        char ignored[128];
-        onl_stop(&g_link, ignored, sizeof(ignored));
-    }
-    dlink_close(&g_link);
-    free_relay_buffers();
-    return rc;
 }
 
-static void link_down(bool stop_networks)
+/* A refusal means there was nothing to close or stop; only a missing answer is a failure. */
+static int relay_teardown(dlink_t *link, bool stop_networks)
 {
-    atomic_store(&g_linked, false);
-    if (g_link.ctl_fd >= 0) {
-        char ignored[128];
-        onl_close_data(&g_link, ignored, sizeof(ignored));
-        if (stop_networks)
-            onl_stop(&g_link, ignored, sizeof(ignored));
-    }
-    dlink_close(&g_link);
-    free_relay_buffers();
+    char err[128];
+    int rc = onl_close_data(link, err, sizeof(err));
+    if (rc >= 0 && stop_networks)
+        rc = onl_stop(link, err, sizeof(err));
+    return rc < 0 ? -1 : 0;
 }
-
-/* --- relay thread ---------------------------------------------------------------------------- */
 
 /* Every mapped device stops exchanging: its inputs go to their safe state. */
-static void degrade_all_devices(void)
+static void relay_unlinked(dlink_relay_t *relay)
 {
+    (void)relay;
     for (int ni = 0; ni < g_map.network_count; ni++) {
         const pn_iomap_network_t *net = &g_map.networks[ni];
         for (int di = 0; di < net->device_count; di++) {
@@ -274,8 +195,10 @@ static void degrade_all_devices(void)
 }
 
 /* Publish one input frame: per device, its inputs when it has valid data, else its safe state. */
-static void publish_frame(const pn_bound_network_t *net, const dlink_frame_t *frame)
+static void relay_inputs(dlink_relay_t *relay, const dlink_frame_t *frame)
 {
+    (void)relay;
+    const pn_bound_network_t *net = &g_bound.networks[frame->unit];
     const uint8_t wanted = ONL_DEVICE_RUNNING | ONL_DEVICE_DATA_VALID;
     for (int di = 0; di < net->device_count; di++) {
         const pn_bound_device_t *bd = &net->devices[di];
@@ -293,121 +216,28 @@ static void publish_frame(const pn_bound_network_t *net, const dlink_frame_t *fr
     }
 }
 
-/* The first bound network that has sent no frame for SILENCE_RECONNECT_MS, or -1. */
-static int silent_network(const uint64_t *last_rx, uint64_t now)
+static void relay_outputs(dlink_relay_t *relay, int unit, uint8_t *payload, size_t len)
 {
-    for (int i = 0; i < PN_IOMAP_MAX_NETWORKS; i++)
-        if (g_bound.networks[i].active && now - last_rx[i] >= SILENCE_RECONNECT_MS)
-            return i;
-    return -1;
+    (void)relay;
+    pn_iomap_collect_outputs(&g_bound.networks[unit], payload, len);
 }
 
-/* A configuration that cannot bind will not bind on retry: stop the PLC with the reason. */
-static void fail_configuration(const char *err)
-{
-    plugin_logger_error(&g_logger, "PROFINET configuration error: %s", err);
-    if (g_args.request_plc_stop) {
-        char reason[600];
-        snprintf(reason, sizeof(reason), "PROFINET configuration error: %s", err);
-        g_args.request_plc_stop(reason);
-    }
-}
-
-/* Set the thread's scheduling for the link state; link setup runs at normal scheduling. */
-static void set_relay_scheduling(bool realtime)
-{
-    int rc = realtime ? dlink_thread_realtime(g_relay_priority) : dlink_thread_normal();
-    if (rc == 0)
-        return;
-    if (realtime)
-        plugin_logger_warn(&g_logger, "relay: SCHED_FIFO(%d) unavailable: %s", g_relay_priority,
-                           strerror(rc));
-    else
-        plugin_logger_warn(&g_logger, "relay: cannot return to SCHED_OTHER: %s", strerror(rc));
-}
-
-static void *relay_thread(void *arg)
-{
-    (void)arg;
-    pthread_setname_np(pthread_self(), "pn-relay");
-    uint64_t last_rx[PN_IOMAP_MAX_NETWORKS] = { 0 };
-    char err[512];
-    char last_err[512] = "";
-    bool reported = false;
-
-    while (atomic_load(&g_running)) {
-        if (!atomic_load(&g_linked)) {
-            int rc = link_up(err, sizeof(err));
-            if (rc == LINK_CONFIG_ERROR) {
-                set_down_reason(err);
-                fail_configuration(err);
-                break;
-            }
-            if (rc != 0) {
-                degrade_all_devices();
-                if (strcmp(err, last_err) != 0) {
-                    if (rc == DLINK_DISABLED)
-                        plugin_logger_warn(&g_logger, "%s", err);
-                    else
-                        plugin_logger_warn(&g_logger,
-                                           "opennet link down, retrying; the PLC keeps running "
-                                           "with the inputs in their safe state: %s",
-                                           err);
-                    snprintf(last_err, sizeof(last_err), "%s", err);
-                    set_down_reason(err);
-                }
-                reported = true;
-                dlink_sleep_ms(RECONNECT_BACKOFF_MS);
-                continue;
-            }
-            last_err[0] = '\0';
-            set_down_reason("");
-            plugin_logger_info(&g_logger, "opennet link %s", reported ? "restored" : "up");
-            reported = false;
-            uint64_t now = dlink_now_ms();
-            for (int i = 0; i < PN_IOMAP_MAX_NETWORKS; i++)
-                last_rx[i] = now;
-            set_relay_scheduling(true);
-        }
-
-        dlink_frame_t frame;
-        int rc = dlink_recv_inputs(&g_link, g_rx_frame, g_rx_frame_size, RECV_TIMEOUT_MS, &frame);
-        const pn_bound_network_t *net = rc > 0 ? &g_bound.networks[frame.unit] : NULL;
-        if (net != NULL && (!net->active || frame.len != net->input_bytes))
-            net = NULL;
-        if (net != NULL)
-            last_rx[frame.unit] = dlink_now_ms();
-
-        int silent = rc < 0 ? -1 : silent_network(last_rx, dlink_now_ms());
-        if (rc < 0 || silent >= 0) {
-            set_relay_scheduling(false);
-            if (rc < 0)
-                snprintf(err, sizeof(err), "the data socket failed");
-            else
-                snprintf(err, sizeof(err), "network '%s' sent no data for 1 s",
-                         g_bound.networks[silent].name);
-            plugin_logger_warn(&g_logger,
-                               "opennet link lost (%s); the inputs go to their safe state, "
-                               "reconnecting",
-                               err);
-            set_down_reason(err);
-            link_down(false);
-            degrade_all_devices();
-            reported = true;
-            continue;
-        }
-        if (net == NULL)
-            continue;
-
-        publish_frame(net, &frame);
-        g_args.image_lock();
-        pn_iomap_collect_outputs(net, g_out_payload, net->output_bytes);
-        g_args.image_unlock();
-        dlink_send_outputs(&g_link, frame.unit, g_out_payload, net->output_bytes, true);
-    }
-    set_relay_scheduling(false);
-    return NULL;
-}
+static const dlink_relay_ops_t RELAY_OPS = {
+    .bus = "PROFINET",
+    .daemon = "opennet",
+    .unit_word = "network",
+    .thread_name = "pn-relay",
+    .inputs_note = "the PLC keeps running with the inputs in their safe state",
+    .exact_input_len = true,
+    .init_link = onl_init,
+    .connect = onl_connect,
+    .setup = relay_setup,
+    .linked = relay_linked,
+    .teardown = relay_teardown,
+    .unlinked = relay_unlinked,
+    .inputs = relay_inputs,
+    .outputs = relay_outputs,
+};
 
 /* --- poll thread: alarms, device states, statistics ------------------------------------------ */
 
@@ -449,7 +279,10 @@ static void append(char *out, size_t out_size, const char *fmt, const char *a, c
         snprintf(out + used, out_size - used, fmt, a, b);
 }
 
-/* Log one entry of opennet's alarm ring and keep its short text as the device's last alarm. */
+/*
+ * Log one entry of opennet's alarm ring and keep its short text as the device's last alarm. An
+ * alarm whose diagnoses all disappear reports a fault that is gone, so it is logged as info.
+ */
 static void log_alarm(const cJSON *entry)
 {
     const char *network = text_of(entry, "network", "?");
@@ -461,7 +294,6 @@ static void log_alarm(const cJSON *entry)
     if (strcmp(text_of(entry, "kind", ""), "abort") == 0) {
         const cJSON *status = cJSON_GetObjectItemCaseSensitive(entry, "pnio_status");
         const char *code = text_of(status, "code", "?");
-        /* opennet's text ends with the status code. */
         snprintf(brief, sizeof(brief), "AR ended by %s: %s", text_of(entry, "source", "?"),
                  text_of(status, "text", code));
         plugin_logger_warn(&g_logger, "PROFINET device '%s' (network '%s'): %s", device, network,
@@ -483,7 +315,7 @@ static void log_alarm(const cJSON *entry)
         bool any = false;
         cJSON_ArrayForEach(flag, cJSON_GetObjectItemCaseSensitive(entry, "specifier"))
         {
-            if (cJSON_IsTrue(flag)) {
+            if (cJSON_IsTrue(flag) && flag->string != NULL) {
                 append(line, sizeof(line), " %s%s", flag->string, "");
                 any = true;
             }
@@ -501,7 +333,6 @@ static void log_alarm(const cJSON *entry)
             if (strcmp(change, "disappears") != 0)
                 appears = true;
         }
-        /* An alarm whose diagnoses all disappear reports a fault that is gone. */
         if (appears || cJSON_GetObjectItemCaseSensitive(entry, "diagnosis") == NULL)
             plugin_logger_warn(&g_logger, "%s", line);
         else
@@ -512,12 +343,11 @@ static void log_alarm(const cJSON *entry)
                  brief);
 }
 
-static void poll_alarms(dlink_t *link, uint64_t *next_id)
+static int poll_alarms(dlink_t *link, uint64_t *next_id, char *err, size_t err_size)
 {
     cJSON *reply = NULL;
-    char err[256];
-    if (onl_alarms(link, *next_id, &reply, err, sizeof(err)) != 0)
-        return;
+    if (onl_alarms(link, *next_id, &reply, err, err_size) != 0)
+        return -1;
     const cJSON *entry;
     cJSON_ArrayForEach(entry, cJSON_GetObjectItemCaseSensitive(reply, "entries"))
         log_alarm(entry);
@@ -525,6 +355,7 @@ static void poll_alarms(dlink_t *link, uint64_t *next_id)
     if (cJSON_IsNumber(next) && next->valuedouble >= 0)
         *next_id = (uint64_t)next->valuedouble;
     cJSON_Delete(reply);
+    return 0;
 }
 
 static const char *safe_state_text(const pn_iomap_device_t *dev)
@@ -584,12 +415,11 @@ static double number_of(const cJSON *obj, const char *field)
     return cJSON_IsNumber(v) ? v->valuedouble : 0;
 }
 
-static void poll_diagnostics(dlink_t *link)
+static int poll_diagnostics(dlink_t *link, char *err, size_t err_size)
 {
     cJSON *reply = NULL;
-    char err[256];
-    if (onl_request(link, "diagnostics", NULL, 5000, &reply, err, sizeof(err)) != 0)
-        return;
+    if (onl_request(link, "diagnostics", NULL, POLL_TIMEOUT_MS, &reply, err, err_size) != 0)
+        return -1;
     const cJSON *n;
     cJSON_ArrayForEach(n, cJSON_GetObjectItemCaseSensitive(reply, "networks"))
     {
@@ -612,105 +442,163 @@ static void poll_diagnostics(dlink_t *link)
         }
     }
     cJSON_Delete(reply);
+    return 0;
 }
 
-/* Build the statistics object; devices are left out of the JSON from index @p device_limit on. */
-static char *print_stats(bool linked, const char *reason, int device_limit)
+/* One device's statistics object; NULL when memory runs out. */
+static cJSON *device_stats(const pn_iomap_device_t *dev, bool known, bool up)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *networks = cJSON_AddArrayToObject(root, "networks");
-    bool degraded = !linked;
-    int listed = 0;
-    for (int ni = 0; ni < g_map.network_count; ni++) {
-        const pn_iomap_network_t *net = &g_map.networks[ni];
-        cJSON *jn = cJSON_CreateObject();
-        cJSON_AddItemToArray(networks, jn);
-        cJSON_AddStringToObject(jn, "name", net->name);
-        cJSON_AddNumberToObject(jn, "cycle_count", g_net[ni].cycle_count);
-        cJSON_AddNumberToObject(jn, "overruns", g_net[ni].overruns);
-        cJSON_AddNumberToObject(jn, "watchdog_trips", g_net[ni].watchdog_trips);
-        cJSON_AddNumberToObject(jn, "frames_dropped", g_net[ni].frames_dropped);
-        cJSON *devices = cJSON_AddArrayToObject(jn, "devices");
-        for (int di = 0; di < net->device_count; di++) {
-            const pn_iomap_device_t *dev = &net->devices[di];
-            const device_rt_t *rt = &g_dev[dev->ordinal];
-            bool up = linked && atomic_load(&rt->up) == 1;
-            if (!up && dev->on_loss == PN_LOSS_DEGRADE)
-                degraded = true;
-            if (listed++ >= device_limit)
-                continue;
-            cJSON *jd = cJSON_CreateObject();
-            cJSON_AddItemToArray(devices, jd);
-            cJSON_AddStringToObject(jd, "reference", dev->reference);
-            cJSON_AddStringToObject(jd, "state", linked && rt->state[0] ? rt->state : "UNKNOWN");
-            cJSON_AddBoolToObject(jd, "up", up);
-            cJSON_AddNumberToObject(jd, "losses", rt->losses);
-            cJSON_AddNumberToObject(jd, "missed_frames", atomic_load(&rt->missed));
-            if (rt->last_alarm[0] != '\0')
-                cJSON_AddStringToObject(jd, "last_alarm", rt->last_alarm);
-        }
+    const device_rt_t *rt = &g_dev[dev->ordinal];
+    cJSON *jd = cJSON_CreateObject();
+    bool ok = jd != NULL && cJSON_AddStringToObject(jd, "reference", dev->reference) != NULL &&
+              cJSON_AddStringToObject(jd, "state", known && rt->state[0] ? rt->state : "UNKNOWN") !=
+                  NULL &&
+              cJSON_AddBoolToObject(jd, "up", up) != NULL &&
+              cJSON_AddNumberToObject(jd, "losses", rt->losses) != NULL &&
+              cJSON_AddNumberToObject(jd, "missed_frames", atomic_load(&rt->missed)) != NULL &&
+              (rt->last_alarm[0] == '\0' ||
+               cJSON_AddStringToObject(jd, "last_alarm", rt->last_alarm) != NULL);
+    if (!ok) {
+        cJSON_Delete(jd);
+        return NULL;
     }
-    cJSON_AddStringToObject(root, "state", degraded ? "degraded" : "running");
-    if (!linked && reason[0] != '\0')
-        cJSON_AddStringToObject(root, "reason", reason);
-    if (device_limit < g_map.device_total)
-        cJSON_AddNumberToObject(root, "devices_omitted", g_map.device_total - device_limit);
-    char *text = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    return text;
+    return jd;
 }
 
-/* Render the statistics, dropping devices from the end until they fit the STATS slot. */
+/* Printed length of @p item, 0 when memory runs out. */
+static size_t printed_length(const cJSON *item)
+{
+    char *text = cJSON_PrintUnformatted(item);
+    size_t n = text != NULL ? strlen(text) : 0;
+    free(text);
+    return n;
+}
+
+/*
+ * Render the statistics into the STATS slot. Devices that are not up are listed first, and the
+ * ones that do not fit are counted in devices_omitted.
+ */
 static void render_stats(void)
 {
-    char reason[sizeof(g_down_reason)];
-    pthread_mutex_lock(&g_stats_lock);
-    snprintf(reason, sizeof(reason), "%s", g_down_reason);
-    pthread_mutex_unlock(&g_stats_lock);
-    bool linked = atomic_load(&g_linked);
+    char reason[sizeof(g_relay.down_reason)];
+    dlink_relay_down_reason(&g_relay, reason, sizeof(reason));
+    bool linked = dlink_relay_linked(&g_relay);
+    bool known = linked && atomic_load(&g_poll_ok);
 
-    for (int limit = g_map.device_total; limit >= 0; limit--) {
-        char *text = print_stats(linked, reason, limit);
-        if (text == NULL)
-            return;
-        bool fits = strlen(text) < STATS_SIZE;
-        if (fits) {
-            pthread_mutex_lock(&g_stats_lock);
-            snprintf(g_stats, sizeof(g_stats), "%s", text);
-            pthread_mutex_unlock(&g_stats_lock);
+    cJSON *root = cJSON_CreateObject();
+    cJSON *networks = root != NULL ? cJSON_AddArrayToObject(root, "networks") : NULL;
+    cJSON *lists[PN_IOMAP_MAX_NETWORKS] = { NULL };
+    bool ok = networks != NULL;
+    bool degraded = !linked;
+    for (int ni = 0; ok && ni < g_map.network_count; ni++) {
+        const pn_iomap_network_t *net = &g_map.networks[ni];
+        cJSON *jn = cJSON_CreateObject();
+        if (jn == NULL || !cJSON_AddItemToArray(networks, jn)) {
+            cJSON_Delete(jn);
+            ok = false;
+            break;
         }
-        free(text);
-        if (fits)
-            return;
+        ok = cJSON_AddStringToObject(jn, "name", net->name) != NULL &&
+             cJSON_AddNumberToObject(jn, "cycle_count", g_net[ni].cycle_count) != NULL &&
+             cJSON_AddNumberToObject(jn, "overruns", g_net[ni].overruns) != NULL &&
+             cJSON_AddNumberToObject(jn, "watchdog_trips", g_net[ni].watchdog_trips) != NULL &&
+             cJSON_AddNumberToObject(jn, "frames_dropped", g_net[ni].frames_dropped) != NULL &&
+             (lists[ni] = cJSON_AddArrayToObject(jn, "devices")) != NULL;
+        for (int di = 0; ok && di < net->device_count; di++) {
+            const pn_iomap_device_t *dev = &net->devices[di];
+            if (!(linked && atomic_load(&g_dev[dev->ordinal].up) == 1) &&
+                dev->on_loss == PN_LOSS_DEGRADE)
+                degraded = true;
+        }
     }
+    unsigned failures = atomic_load(&g_relay.send_failures);
+    ok = ok && cJSON_AddStringToObject(root, "state", degraded ? "degraded" : "running") != NULL &&
+         (linked || reason[0] == '\0' || cJSON_AddStringToObject(root, "reason", reason) != NULL) &&
+         (failures == 0 || cJSON_AddNumberToObject(root, "output_send_failures", failures) != NULL);
+
+    size_t used = ok ? printed_length(root) + 32u : 0;
+    int omitted = 0;
+    for (int pass = 0; ok && pass < 2; pass++) {
+        for (int ni = 0; ok && ni < g_map.network_count; ni++) {
+            const pn_iomap_network_t *net = &g_map.networks[ni];
+            for (int di = 0; ok && di < net->device_count; di++) {
+                const pn_iomap_device_t *dev = &net->devices[di];
+                bool up = linked && atomic_load(&g_dev[dev->ordinal].up) == 1;
+                if (up != (pass == 1))
+                    continue;
+                cJSON *jd = device_stats(dev, known, up);
+                size_t len = jd != NULL ? printed_length(jd) : 0;
+                if (len == 0) {
+                    cJSON_Delete(jd);
+                    ok = false;
+                } else if (used + len + 1u < sizeof(g_stats) && cJSON_AddItemToArray(lists[ni], jd)) {
+                    used += len + 1u;
+                } else {
+                    cJSON_Delete(jd);
+                    omitted++;
+                }
+            }
+        }
+    }
+    ok = ok && (omitted == 0 || cJSON_AddNumberToObject(root, "devices_omitted", omitted) != NULL);
+    char *text = ok ? cJSON_PrintUnformatted(root) : NULL;
+    cJSON_Delete(root);
+    if (text != NULL && strlen(text) < sizeof(g_stats)) {
+        pthread_mutex_lock(&g_stats_lock);
+        snprintf(g_stats, sizeof(g_stats), "%s", text);
+        pthread_mutex_unlock(&g_stats_lock);
+    }
+    free(text);
+}
+
+/* Connect when needed, then fetch the alarms and the device states. Returns 0 or -1. */
+static int poll_opennet(dlink_t *link, uint64_t *next_alarm, char *err, size_t err_size)
+{
+    if (link->ctl_fd < 0) {
+        dlink_session_t session;
+        if (onl_read_session(g_relay.session_file, &session, err, err_size) != 0 ||
+            onl_connect(link, &session, err, err_size) != 0)
+            return -1;
+    }
+    if (poll_alarms(link, next_alarm, err, err_size) != 0 ||
+        poll_diagnostics(link, err, err_size) != 0) {
+        dlink_close(link);
+        return -1;
+    }
+    return 0;
 }
 
 static void *poll_thread(void *arg)
 {
     (void)arg;
-    pthread_setname_np(pthread_self(), "pn-poll");
+    int name_rc = pthread_setname_np(pthread_self(), "pn-poll");
+    if (name_rc != 0)
+        plugin_logger_debug(&g_logger, "poll: cannot name the thread: %s", strerror(name_rc));
     dlink_t link;
     onl_init(&link);
     uint64_t next_alarm = 0;
+    bool failing = false;
 
-    while (atomic_load(&g_running)) {
-        if (!atomic_load(&g_linked)) {
+    while (dlink_relay_running(&g_relay)) {
+        if (!dlink_relay_linked(&g_relay)) {
             dlink_close(&link);
+            atomic_store(&g_poll_ok, false);
+            failing = false;
         } else {
-            dlink_session_t session;
             char err[256];
-            if (link.ctl_fd < 0 &&
-                (onl_read_session(g_session_file, &session, err, sizeof(err)) != 0 ||
-                 onl_connect(&link, &session, err, sizeof(err)) != 0))
-                dlink_close(&link);
-            if (link.ctl_fd >= 0) {
-                poll_alarms(&link, &next_alarm);
-                poll_diagnostics(&link);
-            }
+            bool ok = poll_opennet(&link, &next_alarm, err, sizeof(err)) == 0;
+            if (!ok && !failing)
+                plugin_logger_warn(&g_logger,
+                                   "cannot read the alarms and device states from opennet, "
+                                   "retrying: %s",
+                                   err);
+            else if (ok && failing)
+                plugin_logger_info(&g_logger, "alarms and device states are read from opennet again");
+            failing = !ok;
+            atomic_store(&g_poll_ok, ok);
         }
         render_stats();
-        for (int t = 0; t < POLL_INTERVAL_MS && atomic_load(&g_running); t += POLL_SLICE_MS)
-            dlink_sleep_ms(POLL_SLICE_MS);
+        dlink_relay_sleep(&g_relay, POLL_INTERVAL_MS);
     }
     dlink_close(&link);
     return NULL;
@@ -726,13 +614,9 @@ int init(void *args)
         return -1;
     }
     memcpy(&g_args, args, sizeof(g_args));
+    dlink_relay_init(&g_relay, &RELAY_OPS, &g_logger, &g_args, ONL_SESSION_FILE,
+                     "OPENNET_SESSION_FILE");
 
-    const char *override = getenv("OPENNET_SESSION_FILE");
-    if (override != NULL && override[0] != '\0')
-        snprintf(g_session_file, sizeof(g_session_file), "%s", override);
-    onl_init(&g_link);
-
-    /* Initialized even without a mapping, for command forwarding: no file is not an error. */
     const char *path = g_args.plugin_specific_config_file_path;
     if (access(path, R_OK) != 0) {
         plugin_logger_debug(&g_logger, "no I/O mapping at %s", path);
@@ -761,56 +645,34 @@ int init(void *args)
 
 int start_loop(void)
 {
-    if (g_threads_started)
+    if (g_poll_started)
         return 0;
     if (!g_have_map) {
         plugin_logger_error(&g_logger, "no I/O mapping loaded (profinet_iomapping.json)");
         return -1;
     }
-    if (!g_args.image_lock || !g_args.image_unlock || !g_args.journal_write_bool ||
-        !g_args.journal_write_byte || !g_args.journal_write_int || !g_args.journal_write_dint ||
-        !g_args.journal_write_lint) {
-        plugin_logger_error(&g_logger, "runtime did not provide the image/journal entry points");
+    if (dlink_relay_start(&g_relay) != 0)
         return -1;
-    }
-
-    atomic_store(&g_running, true);
-    int rc = pthread_create(&g_relay, NULL, relay_thread, NULL);
-    if (rc != 0) {
-        plugin_logger_error(&g_logger, "cannot create relay thread: %s", strerror(rc));
-        atomic_store(&g_running, false);
-        return -1;
-    }
-    rc = pthread_create(&g_poll, NULL, poll_thread, NULL);
+    int rc = pthread_create(&g_poll, NULL, poll_thread, NULL);
     if (rc != 0) {
         plugin_logger_error(&g_logger, "cannot create poll thread: %s", strerror(rc));
-        atomic_store(&g_running, false);
-        pthread_join(g_relay, NULL);
+        dlink_relay_stop(&g_relay);
         return -1;
     }
-    g_threads_started = true;
+    g_poll_started = true;
     plugin_logger_info(&g_logger, "PROFINET relay running");
     return 0;
 }
 
 void stop_loop(void)
 {
-    if (!g_threads_started)
+    if (!g_poll_started)
         return;
-    atomic_store(&g_running, false);
-    pthread_join(g_relay, NULL);
-    pthread_join(g_poll, NULL);
-    g_threads_started = false;
-
-    /* The relay's link may be down; stop the networks over a fresh connection if so. */
-    if (g_link.ctl_fd < 0) {
-        dlink_session_t session;
-        char err[256];
-        if (onl_read_session(g_session_file, &session, err, sizeof(err)) != 0 ||
-            onl_connect(&g_link, &session, err, sizeof(err)) != 0)
-            dlink_close(&g_link);
-    }
-    link_down(true);
+    dlink_relay_stop(&g_relay);
+    int rc = pthread_join(g_poll, NULL);
+    if (rc != 0)
+        plugin_logger_warn(&g_logger, "cannot join the poll thread: %s", strerror(rc));
+    g_poll_started = false;
     pthread_mutex_lock(&g_stats_lock);
     snprintf(g_stats, sizeof(g_stats), "{\"state\":\"stopped\"}");
     pthread_mutex_unlock(&g_stats_lock);
@@ -834,7 +696,7 @@ void cleanup(void)
 /** Forward a raw command line to opennet over its own short connection. */
 int execute_command(const char *command_json, char *response, size_t response_size)
 {
-    return onl_forward_command(g_session_file, command_json, response, response_size);
+    return onl_forward_command(g_relay.session_file, command_json, response, response_size);
 }
 
 /** Copy the statistics the poll thread last rendered; never blocks on opennet. */

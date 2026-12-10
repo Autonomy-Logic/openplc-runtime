@@ -355,4 +355,7 @@ typedef struct
     char program_md5[PLUGIN_PROGRAM_MD5_SIZE];
 } plugin_runtime_args_t;
 
+/** Size of the buffer a native plugin's get_stats fills: its share of the STATS reply. */
+#define PLUGIN_STATS_SLOT_SIZE 1024
+
 #endif /* PLUGIN_TYPES_H */

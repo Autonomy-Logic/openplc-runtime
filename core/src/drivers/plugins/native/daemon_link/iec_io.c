@@ -97,11 +97,8 @@ bool iec_io_same_location(const iec_location_t *a, const iec_location_t *b)
            a->bit_index == b->bit_index;
 }
 
-/* (direction, size) -> the image table that stores it.
- *
- * The clients only map %I and %Q, so there is no memory case. Spelled out
- * rather than computed: the two enums are in unrelated orders and a cast
- * between them lands writes inside another table's bounds. */
+/* The image table that stores (direction, size); only %I and %Q are mapped. Spelled out: the
+ * two enums are in unrelated orders, so a cast would land in another table. */
 static image_table_id_t table_for(iec_dir_t dir, iec_size_t size)
 {
     const int in = (dir == IEC_DIR_INPUT);
@@ -115,12 +112,8 @@ static image_table_id_t table_for(iec_dir_t dir, iec_size_t size)
     return IMAGE_TABLE_COUNT;
 }
 
-/* How far THIS location's own table reaches.
- *
- * args->buffer_size is the smallest of the fourteen on a per-table run, so
- * bounding against it refuses every entry above the shortest table and takes
- * the whole bus down. Falls back to it only when no runtime ever delivered the
- * sizes, where it is the length every table has. */
+/* Elements of the location's own table. args->buffer_size is the smallest table on a per-table
+ * run, so it is used only when the runtime delivered no sizes and every table has that length. */
 uint32_t iec_io_table_reach(const iec_location_t *loc, const plugin_runtime_args_t *args)
 {
     if (!plugin_image_sizes_known())
@@ -220,10 +213,8 @@ char *iec_io_read_file(const char *path, char *err, size_t err_size)
         snprintf(err, err_size, "cannot open %s: %s", path, strerror(errno));
         return NULL;
     }
-    fseek(fp, 0, SEEK_END);
-    long size = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    if (size < 0 || size > 16 * 1024 * 1024) {
+    long size = fseek(fp, 0, SEEK_END) == 0 ? ftell(fp) : -1;
+    if (size < 0 || size > 16 * 1024 * 1024 || fseek(fp, 0, SEEK_SET) != 0) {
         fclose(fp);
         snprintf(err, err_size, "%s: unreadable or too large", path);
         return NULL;
@@ -243,7 +234,8 @@ char *iec_io_read_file(const char *path, char *err, size_t err_size)
 int iec_io_json_u16(const cJSON *item, uint16_t *out)
 {
     if (cJSON_IsNumber(item)) {
-        if (item->valuedouble < 0 || item->valuedouble > 0xFFFF)
+        if (item->valuedouble < 0 || item->valuedouble > 0xFFFF ||
+            item->valuedouble != (double)item->valueint)
             return -1;
         *out = (uint16_t)item->valueint;
         return 0;
@@ -256,4 +248,43 @@ int iec_io_json_u16(const cJSON *item, uint16_t *out)
         return -1;
     *out = (uint16_t)v;
     return 0;
+}
+
+const cJSON *iec_io_layout_unit(const cJSON *layout, const char *key, const char *name)
+{
+    const cJSON *u;
+    cJSON_ArrayForEach(u, cJSON_GetObjectItemCaseSensitive(layout, key))
+    {
+        const cJSON *v = cJSON_GetObjectItemCaseSensitive(u, "name");
+        if (cJSON_IsString(v) && strcmp(v->valuestring, name) == 0)
+            return u;
+    }
+    return NULL;
+}
+
+int iec_io_layout_index(const cJSON *unit)
+{
+    const cJSON *idx = cJSON_GetObjectItemCaseSensitive(unit, "index");
+    if (!cJSON_IsNumber(idx) || idx->valuedouble < 0 || idx->valuedouble != (double)idx->valueint)
+        return -1;
+    return idx->valueint;
+}
+
+int iec_io_layout_bytes(const cJSON *unit, const char *field, uint32_t max, uint32_t *out)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(unit, field);
+    if (!cJSON_IsNumber(v) || v->valuedouble < 0 || v->valuedouble > (double)max)
+        return -1;
+    *out = (uint32_t)v->valuedouble;
+    return 0;
+}
+
+int iec_io_check_reach(const iec_location_t *loc, const char *label,
+                       const plugin_runtime_args_t *args, char *err, size_t err_size)
+{
+    const uint32_t reach = iec_io_table_reach(loc, args);
+    if (loc->byte_index >= 0 && (uint32_t)loc->byte_index < reach)
+        return 0;
+    snprintf(err, err_size, "%s is outside the %u element(s) that area has", label, reach);
+    return -1;
 }

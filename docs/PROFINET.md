@@ -14,7 +14,9 @@ data frame header are the same, with opennet's magic and command names.
 
 ## Session file
 
-The plugin finds opennet through a session file, `/run/runtime/opennet.json`:
+The plugin finds opennet through a session file, `/run/runtime/opennet.json`. Nothing in the
+runtime writes this file or starts opennet yet: until the web server does, both are set up by
+hand.
 
 ```json
 {"control": "unix:/run/opennet/opennet.socket", "data": "unix", "busconfig": "/path/to/busconfig.json"}
@@ -71,7 +73,7 @@ an unknown field, a wrong type or an out-of-range value is refused with the fail
 | `entries[].bit` | no (`0`) | Bit inside that byte, 0 (least significant) to 7. Only with `bit_length` 1. |
 | `entries[].bit_length` | yes | 1, 8, 16, 32 or 64; it must be the width of the location (`X`, `B`, `W`, `D`, `L`). |
 | `entries[].iec_location` | yes | `%I` or `%Q` location. A location may be mapped only once in the file. |
-| `entries[].safe_value` | no (`0`) | Only on an input of a device whose `input_safe_state` is `value`. |
+| `entries[].safe_value` | no (`0`) | Only on an input of a device whose `input_safe_state` is `value`. At most the largest value of the location, and at most 2^53 for a 64-bit one. |
 
 The file does not hold frame offsets. When the networks start, the plugin joins each entry with
 opennet's `layout` reply by (network, device reference, slot, subslot, direction). An entry whose
@@ -89,7 +91,9 @@ I/O mapping to the layout and opens the data sessions. Then, for each input fram
 
 1. For each mapped device, the frame's `device_status` octet says whether the device is `RUNNING`
    with valid data. If so, its inputs are written to the `%I` image; if not, its inputs go to the
-   device's `input_safe_state`, once per loss.
+   device's `input_safe_state`, once per loss. An input whose submodule reports a bad provider
+   status (IOPS), such as a pulled module of a running device, takes the safe state too while the
+   other inputs of the device keep their data.
 2. The `%Q` image is read under the image lock and sent back as one output frame.
 
 The relay runs at SCHED_FIFO with the highest `controller.task_priority` of the bus configuration
@@ -111,10 +115,16 @@ to the runtime log:
 | Situation | Behaviour |
 | --- | --- |
 | opennet unreachable, its session file missing, or `start` refused | The plugin is degraded: every mapped device's inputs go to their safe state, one log line per distinct reason, a retry every second. The PLC keeps running. |
-| No input frame from a network for 1 s, or a data socket error | As above; the link is brought up again from the start. |
+| No input frame from a network for 1 s, or a data socket error | As above; the link is brought up again from the start, which stops and restarts every network of the bus configuration, not only the silent one. A link lost again within 10 s of coming up is logged once per reason and retried after 1 s, 2 s, 4 s and so on up to 30 s. |
+| A mapped network for which opennet opens no data session (no device with cyclic data) | One warning; the network's I/O is not exchanged and its devices stay not up, so the plugin is degraded. The other networks run. |
+| opennet drops only the plugin's status connection | One warning; alarms and device states are missing from the log and `STATS` until the connection is back, the process data is not affected. |
 | A device is not `RUNNING` or its data is not valid | That device's inputs go to their safe state; with `on_loss: degrade` the plugin is degraded until it is back. |
 | `PROFINET is disabled` in the session file | The reason is logged once; the plugin stays degraded. |
-| The bus configuration is refused, or the mapping does not bind to the layout | A configuration error: the networks are stopped and the PLC is asked to stop, with the reason. |
+| opennet refuses the bus configuration file, or the mapping does not bind to the layout | A configuration error: the networks are stopped and the PLC is asked to stop, with the reason. A refusal for another cause, such as another client starting the networks meanwhile, is retried. |
+
+Stopping the PLC closes the data sessions and stops the networks. opennet answers the stop once
+every device released its connection, so the stop can take up to 15 s when a device does not
+answer. If opennet does not confirm, a warning says the networks may still be running.
 
 Outputs are opennet's concern while the plugin is not sending: after 100 ms without a valid output
 frame it drives them to the bus configuration's `output_safe_state`.
@@ -136,12 +146,13 @@ The plugin's object in the runtime's `STATS` reply (key `profinet`):
 | `state` | `running`, `degraded` (link down, or a device with `on_loss: degrade` is not up) or `stopped`. |
 | `reason` | Why the link is down, when it is. |
 | `networks[].cycle_count`, `overruns`, `watchdog_trips`, `frames_dropped` | opennet's counters for the network. |
-| `devices[].state` | opennet's device state, `UNKNOWN` while the link is down. |
+| `devices[].state` | opennet's device state, `UNKNOWN` while the link is down or the states cannot be read. |
 | `devices[].up` | The device is exchanging valid data with the PLC. |
 | `devices[].losses` | Times opennet lost the device while it was running. |
 | `devices[].missed_frames` | Input frames in which the device had no valid data. |
 | `devices[].last_alarm` | Short text of the device's last alarm or AR end. |
-| `devices_omitted` | Devices left out because the object must fit the 1024-byte slot. |
+| `output_send_failures` | Output frames the data socket refused, when there were any. |
+| `devices_omitted` | Devices left out because the object must fit the 1024-byte slot. Devices that are not up are listed first, so the ones left out are the healthy ones while any fit. |
 
 ## Commands
 

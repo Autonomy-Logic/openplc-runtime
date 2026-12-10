@@ -52,6 +52,21 @@ static uint64_t get_le(const uint8_t *p, int n)
 
 /* --- session file ---------------------------------------------------------------------- */
 
+/* Copy an optional string field of the session file; one that does not fit is an error. */
+static int copy_field(const cJSON *item, const char *name, char *out, size_t out_size,
+                      const dlink_profile_t *profile, const char *path, char *err, size_t err_size)
+{
+    if (!cJSON_IsString(item))
+        return 0;
+    if (strlen(item->valuestring) >= out_size) {
+        snprintf(err, err_size, "%s session file %s: '%s' is longer than %zu characters",
+                 profile->daemon, path, name, out_size - 1);
+        return -1;
+    }
+    snprintf(out, out_size, "%s", item->valuestring);
+    return 0;
+}
+
 int dlink_read_session(const dlink_profile_t *profile, const char *path, dlink_session_t *out,
                        char *err, size_t err_size)
 {
@@ -62,9 +77,15 @@ int dlink_read_session(const dlink_profile_t *profile, const char *path, dlink_s
                  strerror(errno));
         return -1;
     }
-    char text[2048];
-    size_t n = fread(text, 1, sizeof(text) - 1, fp);
+    char text[4096];
+    size_t n = fread(text, 1, sizeof(text), fp);
+    int read_failed = ferror(fp);
     fclose(fp);
+    if (read_failed || n == sizeof(text)) {
+        snprintf(err, err_size, "%s session file %s is unreadable or larger than %zu bytes",
+                 profile->daemon, path, sizeof(text) - 1);
+        return -1;
+    }
     text[n] = '\0';
 
     cJSON *root = cJSON_Parse(text);
@@ -81,17 +102,18 @@ int dlink_read_session(const dlink_profile_t *profile, const char *path, dlink_s
         cJSON_Delete(root);
         return -1;
     }
-    snprintf(out->control, sizeof(out->control), "%s", control->valuestring);
-    const cJSON *token = cJSON_GetObjectItemCaseSensitive(root, "token");
-    if (cJSON_IsString(token))
-        snprintf(out->token, sizeof(out->token), "%s", token->valuestring);
     const cJSON *data = cJSON_GetObjectItemCaseSensitive(root, "data");
     out->udp = cJSON_IsString(data) && strcmp(data->valuestring, "udp") == 0;
-    const cJSON *busconfig = cJSON_GetObjectItemCaseSensitive(root, "busconfig");
-    if (cJSON_IsString(busconfig) && strlen(busconfig->valuestring) < sizeof(out->busconfig))
-        snprintf(out->busconfig, sizeof(out->busconfig), "%s", busconfig->valuestring);
+    int rc = copy_field(control, "control", out->control, sizeof(out->control), profile, path, err,
+                        err_size);
+    if (rc == 0)
+        rc = copy_field(cJSON_GetObjectItemCaseSensitive(root, "token"), "token", out->token,
+                        sizeof(out->token), profile, path, err, err_size);
+    if (rc == 0)
+        rc = copy_field(cJSON_GetObjectItemCaseSensitive(root, "busconfig"), "busconfig",
+                        out->busconfig, sizeof(out->busconfig), profile, path, err, err_size);
     cJSON_Delete(root);
-    return 0;
+    return rc;
 }
 
 /* --- control connection ---------------------------------------------------------------- */
@@ -153,11 +175,21 @@ static int connect_spec(const char *daemon, const char *spec, char *err, size_t 
     return -1;
 }
 
-int dlink_call(dlink_t *link, const char *request, char **response, int timeout_ms)
+/* A request line with at most one string parameter; NULL when memory runs out. Caller frees. */
+static char *request_line(const char *command, const char *param, const char *value)
 {
-    *response = NULL;
-    if (link->ctl_fd < 0)
-        return -1;
+    cJSON *req = cJSON_CreateObject();
+    cJSON *params = req != NULL && param != NULL ? cJSON_AddObjectToObject(req, "params") : NULL;
+    char *line = NULL;
+    if (req != NULL && cJSON_AddStringToObject(req, "command", command) != NULL &&
+        (param == NULL || (params != NULL && cJSON_AddStringToObject(params, param, value) != NULL)))
+        line = cJSON_PrintUnformatted(req);
+    cJSON_Delete(req);
+    return line;
+}
+
+static int exchange(dlink_t *link, const char *request, char **response, int timeout_ms)
+{
     size_t len = strlen(request);
     const char *p = request;
     size_t left = len;
@@ -209,6 +241,19 @@ int dlink_call(dlink_t *link, const char *request, char **response, int timeout_
     }
 }
 
+int dlink_call(dlink_t *link, const char *request, char **response, int timeout_ms)
+{
+    *response = NULL;
+    if (link->ctl_fd < 0)
+        return -1;
+    if (exchange(link, request, response, timeout_ms) == 0)
+        return 0;
+    close(link->ctl_fd);
+    link->ctl_fd = -1;
+    link->rlen = 0;
+    return -1;
+}
+
 int dlink_connect(dlink_t *link, const dlink_session_t *session, char **hello_reply, char *err,
                   size_t err_size)
 {
@@ -219,12 +264,7 @@ int dlink_connect(dlink_t *link, const dlink_session_t *session, char **hello_re
     if (link->ctl_fd < 0)
         return -1;
 
-    cJSON *req = cJSON_CreateObject();
-    cJSON_AddStringToObject(req, "command", "hello");
-    if (session->token[0] != '\0')
-        cJSON_AddStringToObject(cJSON_AddObjectToObject(req, "params"), "token", session->token);
-    char *line = cJSON_PrintUnformatted(req);
-    cJSON_Delete(req);
+    char *line = request_line("hello", session->token[0] != '\0' ? "token" : NULL, session->token);
     if (line == NULL) {
         snprintf(err, err_size, "out of memory");
         return -1;
@@ -318,21 +358,16 @@ int dlink_open_data(dlink_t *link, const dlink_session_t *session, const char *l
         }
         unlink(local.sun_path);
         link->data_fd = socket(AF_UNIX, SOCK_DGRAM, 0);
-        if (link->data_fd < 0 ||
+        if (link->data_fd < 0 || fchmod(link->data_fd, 0600) != 0 ||
             bind(link->data_fd, (struct sockaddr *)&local, sizeof(local)) != 0) {
             snprintf(err, err_size, "cannot bind %s: %s", local.sun_path, strerror(errno));
             return -1;
         }
-        chmod(local.sun_path, 0600);
         snprintf(link->data_path, sizeof(link->data_path), "%s", local.sun_path);
         snprintf(endpoint, sizeof(endpoint), "unix:%s", local.sun_path);
     }
 
-    cJSON *req = cJSON_CreateObject();
-    cJSON_AddStringToObject(req, "command", link->profile->open_data);
-    cJSON_AddStringToObject(cJSON_AddObjectToObject(req, "params"), "endpoint", endpoint);
-    char *line = cJSON_PrintUnformatted(req);
-    cJSON_Delete(req);
+    char *line = request_line(link->profile->open_data, "endpoint", endpoint);
     char *resp = NULL;
     int rc = line ? dlink_call(link, line, &resp, 5000) : -1;
     free(line);
@@ -387,6 +422,8 @@ int dlink_recv_inputs(dlink_t *link, uint8_t *buf, size_t buf_size, int timeout_
         return errno == EINTR ? 0 : -1;
 
     ssize_t n = recv(link->data_fd, buf, buf_size, 0);
+    if (n < 0)
+        return errno == EINTR || errno == EAGAIN ? 0 : -1;
     if (n < DLINK_FRAME_HEADER)
         return 0;
     if (memcmp(buf, link->profile->magic, 4) != 0 || buf[4] != PROTOCOL_VERSION ||
@@ -474,8 +511,9 @@ int dlink_forward_command(const dlink_profile_t *profile, const char *session_fi
     if (dlink_read_session(profile, session_file, &session, err, sizeof(err)) != 0 ||
         dlink_connect(&link, &session, NULL, err, sizeof(err)) != 0) {
         cJSON *resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "error", err);
-        char *text = cJSON_PrintUnformatted(resp);
+        char *text = resp != NULL && cJSON_AddStringToObject(resp, "error", err) != NULL
+                         ? cJSON_PrintUnformatted(resp)
+                         : NULL;
         if (text != NULL)
             snprintf(response, response_size, "%s", text);
         else

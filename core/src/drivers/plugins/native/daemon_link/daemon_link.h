@@ -5,7 +5,7 @@
  * @file daemon_link.h
  * @brief Client side of a fieldbus daemon: JSON control lines and cyclic data datagrams.
  *
- * EtherDOG and opennet share this protocol shape: a session file written by the webserver, a
+ * EtherDOG and opennet share this protocol shape: a session file that locates the daemon, a
  * stream socket carrying one JSON object per line, and a datagram socket carrying frames with a
  * 24-byte little-endian header. A profile holds what differs between the two.
  */
@@ -97,7 +97,8 @@ int dlink_connect(dlink_t *link, const dlink_session_t *session, char **hello_re
 /**
  * @brief Send one request line and read one reply line of any length (up to DLINK_MAX_REPLY).
  * @param response set to the reply, heap-allocated; the caller frees it
- * @return 0, or -1 on I/O failure, timeout or a reply over DLINK_MAX_REPLY
+ * @return 0, or -1 on I/O failure, timeout or a reply over DLINK_MAX_REPLY; the control
+ *         connection is then closed, because a late reply would answer the next request
  */
 int dlink_call(dlink_t *link, const char *request, char **response, int timeout_ms);
 
@@ -111,7 +112,7 @@ int dlink_open_data(dlink_t *link, const dlink_session_t *session, const char *l
 
 /**
  * @brief Wait for one valid input frame.
- * @return 1 on a frame (@p out filled), 0 on timeout or a dropped frame, -1 on socket error.
+ * @return 1 on a frame (@p out filled), 0 on timeout or a dropped frame, -1 when poll or recv fails.
  */
 int dlink_recv_inputs(dlink_t *link, uint8_t *buf, size_t buf_size, int timeout_ms,
                       dlink_frame_t *out);

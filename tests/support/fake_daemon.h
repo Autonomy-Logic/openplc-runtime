@@ -44,6 +44,9 @@ extern atomic_int fake_daemon_frame_flags;    /* flags of the input frames */
 extern atomic_int fake_daemon_frame_count;    /* last header field of the input frames */
 extern atomic_ullong fake_daemon_feed_session; /* session the input frames carry */
 extern atomic_int fake_daemon_outputs_seen;   /* output frames received from the client */
+extern atomic_int fake_daemon_open_units;     /* sessions listed in the open reply; -1: config */
+extern atomic_bool fake_daemon_drop_clients;  /* set to close every control connection once */
+extern atomic_bool fake_daemon_mute;          /* control lines get no reply */
 
 /** Bind the control and data sockets and start serving. Returns 0, or -1 when a bind fails. */
 int fake_daemon_start(const fake_daemon_config_t *config, const char *ctl_path,

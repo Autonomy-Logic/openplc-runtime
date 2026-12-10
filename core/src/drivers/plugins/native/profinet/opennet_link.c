@@ -121,18 +121,23 @@ int onl_configure(dlink_t *link, const char *busconfig, char *err, size_t err_si
     int started = networks_started(link, err, err_size);
     if (started < 0)
         return -1;
-    if (started) {
-        int rc = onl_stop(link, err, err_size);
-        if (rc != 0)
-            return rc;
-    }
+    if (started && onl_stop(link, err, err_size) != 0)
+        return -1;
     cJSON *params = cJSON_CreateObject();
     if (params == NULL || cJSON_AddStringToObject(params, "path", busconfig) == NULL) {
         cJSON_Delete(params);
         snprintf(err, err_size, "out of memory");
         return -1;
     }
-    return onl_request(link, "configure", params, SLOW_CALL_TIMEOUT_MS, NULL, err, err_size);
+    int rc = onl_request(link, "configure", params, SLOW_CALL_TIMEOUT_MS, NULL, err, err_size);
+    if (rc != ONL_REFUSED)
+        return rc;
+    char ignored[128];
+    if (networks_started(link, ignored, sizeof(ignored)) == 1) {
+        snprintf(err, err_size, "another client started the networks during the configuration");
+        return -1;
+    }
+    return ONL_REFUSED;
 }
 
 int onl_start(dlink_t *link, char *err, size_t err_size)

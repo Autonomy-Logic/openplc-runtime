@@ -192,7 +192,7 @@ State management: `core/src/plc_app/plc_state_manager.cpp`
 ### PROFINET
 - **IO-Controller**: opennet, a separate process (its own repository); found through the session file `/run/runtime/opennet.json`
 - **Client plugin**: `core/src/drivers/plugins/native/profinet/` joins opennet's layout with `profinet_iomapping.json`;
-  it shares the daemon protocol client and IEC helpers in `core/src/drivers/plugins/native/daemon_link/` with the EtherCAT plugin
+  it shares the daemon protocol client, the relay thread and the IEC helpers in `core/src/drivers/plugins/native/daemon_link/` with the EtherCAT plugin
 - Details: `docs/PROFINET.md`
 
 ### Key Subsystems

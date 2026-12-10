@@ -68,4 +68,17 @@ char *iec_io_read_file(const char *path, char *err, size_t err_size);
 /** A 16-bit value given as a JSON number or as a string in C notation ("0x6000"). */
 int iec_io_json_u16(const cJSON *item, uint16_t *out);
 
+/** The element of the layout's array @p key whose "name" is @p name, or NULL. */
+const cJSON *iec_io_layout_unit(const cJSON *layout, const char *key, const char *name);
+
+/** A layout unit's "index", or -1 when it is missing, negative or not an integer. */
+int iec_io_layout_index(const cJSON *unit);
+
+/** A layout unit's region size @p field, from 0 to @p max bytes. Returns 0 or -1. */
+int iec_io_layout_bytes(const cJSON *unit, const char *field, uint32_t max, uint32_t *out);
+
+/** 0 when @p loc is inside its image table, else -1 with @p err naming @p label and the size. */
+int iec_io_check_reach(const iec_location_t *loc, const char *label,
+                       const plugin_runtime_args_t *args, char *err, size_t err_size);
+
 #endif /* IEC_IO_H */

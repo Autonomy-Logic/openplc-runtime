@@ -103,6 +103,7 @@ static const pn_iomap_entry_t *find_location(const pn_iomap_t *map, const iec_lo
     return NULL;
 }
 
+/* Validate one entry. A safe_value is limited to 2^53, the largest whole JSON number. */
 static int load_entry(const pn_iomap_t *map, const pn_iomap_device_t *dev, const cJSON *e,
                       pn_iomap_entry_t *out, const char *where, char *err, size_t err_size)
 {
@@ -168,7 +169,6 @@ static int load_entry(const pn_iomap_t *map, const pn_iomap_device_t *dev, const
             return -1;
         }
         uint64_t max = bit_length == 64 ? UINT64_MAX : (((uint64_t)1 << bit_length) - 1);
-        /* A JSON number holds whole values exactly up to 2^53. */
         if (max > ((uint64_t)1 << 53))
             max = (uint64_t)1 << 53;
         if (read_uint(e, "safe_value", max, true, 0, &out->safe_value, where, err, err_size) != 0)
@@ -236,6 +236,7 @@ static int load_device(const pn_iomap_t *map, const pn_iomap_network_t *net, con
     return 0;
 }
 
+/* A device is counted before it is loaded, so a failed one is freed with the map. */
 static int load_network(pn_iomap_t *map, const cJSON *n, pn_iomap_network_t *net,
                         const char *path, char *err, size_t err_size)
 {
@@ -272,7 +273,6 @@ static int load_network(pn_iomap_t *map, const cJSON *n, pn_iomap_network_t *net
         char dev_where[288];
         snprintf(dev_where, sizeof(dev_where), "%s: network '%s' device %d", path, net->name,
                  net->device_count);
-        /* Counted first so a failed device's entries are freed with the map. */
         pn_iomap_device_t *dev = &net->devices[net->device_count++];
         dev->ordinal = map->device_total++;
         if (load_device(map, net, d, dev, dev_where, err, err_size) != 0)
@@ -342,18 +342,6 @@ done:
 
 /* --- binding ------------------------------------------------------------------------------ */
 
-static const cJSON *find_layout_network(const cJSON *layout, const char *name)
-{
-    const cJSON *n;
-    cJSON_ArrayForEach(n, cJSON_GetObjectItemCaseSensitive(layout, "networks"))
-    {
-        const cJSON *v = cJSON_GetObjectItemCaseSensitive(n, "name");
-        if (cJSON_IsString(v) && strcmp(v->valuestring, name) == 0)
-            return n;
-    }
-    return NULL;
-}
-
 static bool string_is(const cJSON *obj, const char *field, const char *value)
 {
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, field);
@@ -397,15 +385,6 @@ static int read_extent(const cJSON *le, uint32_t region_bytes, uint32_t *bit_off
     return 0;
 }
 
-static int read_region_bytes(const cJSON *ln, const char *field, uint32_t *out)
-{
-    const cJSON *v = cJSON_GetObjectItemCaseSensitive(ln, field);
-    if (!cJSON_IsNumber(v) || v->valuedouble < 0 || v->valuedouble > (double)DLINK_MAX_PAYLOAD)
-        return -1;
-    *out = (uint32_t)v->valuedouble;
-    return 0;
-}
-
 static int bind_entry(const cJSON *ln, const pn_iomap_network_t *net, const pn_iomap_device_t *dev,
                       const pn_iomap_entry_t *me, plugin_runtime_args_t *args,
                       const pn_bound_network_t *bn, pn_xfer_t *x, char *err, size_t err_size)
@@ -426,6 +405,11 @@ static int bind_entry(const cJSON *ln, const pn_iomap_network_t *net, const pn_i
         snprintf(err, err_size, "%s: layout offset out of range", me->iec_location);
         return PN_IOMAP_CONFIG_ERROR;
     }
+    if (base % 8u != 0) {
+        snprintf(err, err_size, "%s: the layout places the submodule's data at bit %u, not on an "
+                 "octet", me->iec_location, (unsigned)base);
+        return PN_IOMAP_CONFIG_ERROR;
+    }
     uint32_t bits = (uint32_t)iec_io_size_bits(me->loc.size);
     uint64_t first = (uint64_t)me->byte * 8u + me->bit;
     if (first + bits > length) {
@@ -436,11 +420,25 @@ static int bind_entry(const cJSON *ln, const pn_iomap_network_t *net, const pn_i
                  (unsigned)(length / 8u), direction);
         return PN_IOMAP_CONFIG_ERROR;
     }
-    const uint32_t reach = iec_io_table_reach(&me->loc, args);
-    if ((uint32_t)me->loc.byte_index >= reach) {
-        snprintf(err, err_size, "%s is outside the %u element(s) that area has", me->iec_location,
-                 reach);
+    if (iec_io_check_reach(&me->loc, me->iec_location, args, err, err_size) != 0)
         return PN_IOMAP_CONFIG_ERROR;
+    uint32_t iops_byte = 0;
+    bool has_iops = false;
+    if (!is_output) {
+        const cJSON *iops = find_layout_entry(ln, dev->reference, "iops", "input", me->slot,
+                                              me->subslot);
+        uint32_t iops_bit, iops_len;
+        if (iops != NULL) {
+            if (read_extent(iops, bn->input_bytes, &iops_bit, &iops_len) != 0 || iops_len != 8 ||
+                iops_bit % 8u != 0) {
+                snprintf(err, err_size, "%s: the layout's IOPS entry of slot %u, subslot %u is not "
+                         "one octet inside the input region", me->iec_location, me->slot,
+                         me->subslot);
+                return PN_IOMAP_CONFIG_ERROR;
+            }
+            iops_byte = iops_bit / 8u;
+            has_iops = true;
+        }
     }
     *x = (pn_xfer_t){
         .bit_offset = base + (uint32_t)first,
@@ -448,6 +446,9 @@ static int bind_entry(const cJSON *ln, const pn_iomap_network_t *net, const pn_i
         .plc_ptr = iec_io_resolve_ptr(&me->loc, args),
         .index = me->loc.byte_index,
         .bit = me->loc.size == IEC_SIZE_BIT ? me->loc.bit_index : 0,
+        .has_iops = has_iops,
+        .iops_byte = iops_byte,
+        .safe_value = me->safe_value,
     };
     return 0;
 }
@@ -458,8 +459,8 @@ static int bind_network(const cJSON *ln, const pn_iomap_network_t *net,
 {
     bn->active = true;
     snprintf(bn->name, sizeof(bn->name), "%s", net->name);
-    if (read_region_bytes(ln, "input_bytes", &bn->input_bytes) != 0 ||
-        read_region_bytes(ln, "output_bytes", &bn->output_bytes) != 0) {
+    if (iec_io_layout_bytes(ln, "input_bytes", DLINK_MAX_PAYLOAD, &bn->input_bytes) != 0 ||
+        iec_io_layout_bytes(ln, "output_bytes", DLINK_MAX_PAYLOAD, &bn->output_bytes) != 0) {
         snprintf(err, err_size,
                  "network '%s': the layout's region size is missing or larger than the %u bytes "
                  "a data frame carries",
@@ -484,10 +485,17 @@ static int bind_network(const cJSON *ln, const pn_iomap_network_t *net,
 
         const cJSON *status = find_layout_entry(ln, dev->reference, "device_status", "input", -1, 0);
         uint32_t status_bit, status_len;
-        if (status == NULL || read_extent(status, bn->input_bytes, &status_bit, &status_len) != 0 ||
-            status_len != 8 || status_bit % 8 != 0) {
+        if (status == NULL) {
             snprintf(err, err_size,
                      "device '%s' of network '%s' is mapped but is not in the bus configuration",
+                     dev->reference, net->name);
+            return PN_IOMAP_CONFIG_ERROR;
+        }
+        if (read_extent(status, bn->input_bytes, &status_bit, &status_len) != 0 ||
+            status_len != 8 || status_bit % 8 != 0) {
+            snprintf(err, err_size,
+                     "device '%s' of network '%s': the layout's device_status entry is not one "
+                     "octet inside the input region",
                      dev->reference, net->name);
             return PN_IOMAP_CONFIG_ERROR;
         }
@@ -506,7 +514,7 @@ static int bind_network(const cJSON *ln, const pn_iomap_network_t *net,
                 return rc;
             if (me->loc.direction == IEC_DIR_INPUT)
                 bd->inputs[bd->input_count++] = x;
-            else if (x.plc_ptr != NULL) /* else the location is not declared in the program */
+            else if (x.plc_ptr != NULL)
                 bn->outputs[bn->output_count++] = x;
         }
     }
@@ -530,24 +538,30 @@ static int bind_networks(const pn_iomap_t *map, const cJSON *layout, plugin_runt
 {
     for (int ni = 0; ni < map->network_count; ni++) {
         const pn_iomap_network_t *net = &map->networks[ni];
-        const cJSON *ln = find_layout_network(layout, net->name);
+        const cJSON *ln = iec_io_layout_unit(layout, "networks", net->name);
         if (ln == NULL) {
             snprintf(err, err_size, "network '%s' is mapped but not started in opennet", net->name);
             return -1;
         }
-        const cJSON *idx = cJSON_GetObjectItemCaseSensitive(ln, "index");
-        if (!cJSON_IsNumber(idx) || idx->valueint < 0 || idx->valueint >= PN_IOMAP_MAX_NETWORKS) {
+        const int idx = iec_io_layout_index(ln);
+        if (idx < 0) {
             snprintf(err, err_size, "network '%s': invalid index in layout", net->name);
+            return PN_IOMAP_CONFIG_ERROR;
+        }
+        if (idx >= PN_IOMAP_MAX_NETWORKS) {
+            snprintf(err, err_size,
+                     "network '%s' is opennet's network %d; the plugin exchanges data with the "
+                     "first %d networks of the bus configuration only",
+                     net->name, idx, PN_IOMAP_MAX_NETWORKS);
             return PN_IOMAP_CONFIG_ERROR;
         }
         if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ln, "ready"))) {
             snprintf(err, err_size, "network '%s' is not ready yet", net->name);
             return -1;
         }
-        pn_bound_network_t *bn = &out->networks[idx->valueint];
+        pn_bound_network_t *bn = &out->networks[idx];
         if (bn->active) {
-            snprintf(err, err_size, "network '%s': layout index %d is bound twice", net->name,
-                     idx->valueint);
+            snprintf(err, err_size, "network '%s': layout index %d is bound twice", net->name, idx);
             return PN_IOMAP_CONFIG_ERROR;
         }
         int rc = bind_network(ln, net, args, bn, err, err_size);
@@ -596,9 +610,14 @@ static void write_value(uint8_t *payload, const pn_xfer_t *x, uint64_t v)
 void pn_iomap_publish_inputs(const pn_bound_device_t *dev, const uint8_t *payload,
                              plugin_runtime_args_t *args)
 {
+    const pn_safe_state_t safe = dev->source->safe_state;
     for (int i = 0; i < dev->input_count; i++) {
         const pn_xfer_t *x = &dev->inputs[i];
-        iec_io_journal_input(args, x->size, x->index, x->bit, read_value(payload, x));
+        if (!x->has_iops || (payload[x->iops_byte] & PN_IOPS_GOOD) != 0)
+            iec_io_journal_input(args, x->size, x->index, x->bit, read_value(payload, x));
+        else if (safe != PN_SAFE_FREEZE)
+            iec_io_journal_input(args, x->size, x->index, x->bit,
+                                 safe == PN_SAFE_VALUE ? x->safe_value : 0);
     }
 }
 
