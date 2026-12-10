@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "md5": "e8117651a07961ef1b57d8f8ad54c5a8",
+  "md5": "05ae89f6d5277c92555782a2bd4ef757",
   "typeTags": {
     "BOOL": 0,
     "SINT": 1,
@@ -27,7 +27,7 @@
   "arrays": [
     {
       "index": 0,
-      "count": 99
+      "count": 103
     }
   ],
   "leaves": [
@@ -723,6 +723,34 @@
       "path": "INSTANCE0.REPORTED_LOGIN",
       "type": "BOOL",
       "size": 1
+    },
+    {
+      "arrayIdx": 0,
+      "elemIdx": 99,
+      "path": "INSTANCE0.EDGES",
+      "type": "DINT",
+      "size": 4
+    },
+    {
+      "arrayIdx": 0,
+      "elemIdx": 100,
+      "path": "INSTANCE0.STATE_REPORT_AT",
+      "type": "DINT",
+      "size": 4
+    },
+    {
+      "arrayIdx": 0,
+      "elemIdx": 101,
+      "path": "INSTANCE0.RX_PENDING",
+      "type": "BOOL",
+      "size": 1
+    },
+    {
+      "arrayIdx": 0,
+      "elemIdx": 102,
+      "path": "INSTANCE0.RX_TEXT",
+      "type": "STRING",
+      "size": 127
     }
   ]
 }

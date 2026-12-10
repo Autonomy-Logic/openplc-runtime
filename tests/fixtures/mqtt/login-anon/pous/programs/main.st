@@ -25,6 +25,10 @@ PROGRAM main
     report_at : DINT;
     report_text : STRING(254);
     reported_login : BOOL;
+    edges : DINT;
+    state_report_at : DINT;
+    rx_pending : BOOL;
+    rx_text : STRING(254);
   END_VAR
 
   scans := scans + 1;
@@ -84,6 +88,17 @@ PROGRAM main
   IF (4 = 5 OR 4 = 6 OR 4 = 7) AND client.CONNECTED THEN
     sub_go := TRUE;
   END_IF;
+  IF 4 = 8 AND client.CONNECTED AND edges < 20 THEN
+    IF sub_go THEN
+      sub_go := FALSE;
+    ELSE
+      sub_go := TRUE;
+      edges := edges + 1;
+      IF edges = 20 THEN
+        state_report_at := scans + 200;
+      END_IF;
+    END_IF;
+  END_IF;
   sub(CLIENT := client.CONNECTION, EXECUTE := sub_go, TOPIC_FILTER := 'plant/+/cmd', QOS := 1);
   unsub(CLIENT := client.CONNECTION, EXECUTE := FALSE, TOPIC_FILTER := 'plant/+/cmd');
 
@@ -142,6 +157,29 @@ PROGRAM main
     report_text := CONCAT('lostcount=', DINT_TO_STRING(UDINT_TO_DINT(sub.LOST_COUNT)));
     report := TRUE;
     lost_report_at := scans + 100;
+  ELSIF 4 = 8 THEN
+    IF sub.RECEIVED THEN
+      rx_text := CONCAT('rx=', sub.TOPIC);
+      rx_text := CONCAT(rx_text, '=');
+      rx_text := CONCAT(rx_text, sub.PAYLOAD);
+      rx_pending := TRUE;
+    END_IF;
+    IF NOT report AND NOT rep.DONE AND NOT rep.ERROR THEN
+      IF state_report_at > 0 AND scans >= state_report_at THEN
+        IF sub.SUBSCRIBED THEN
+          report_text := 'sub=1;err=';
+        ELSE
+          report_text := 'sub=0;err=';
+        END_IF;
+        report_text := CONCAT(report_text, DINT_TO_STRING(sub.ERROR_ID));
+        report := TRUE;
+        state_report_at := 0;
+      ELSIF rx_pending AND state_report_at = 0 THEN
+        report_text := rx_text;
+        report := TRUE;
+        rx_pending := FALSE;
+      END_IF;
+    END_IF;
   END_IF;
 
   rep(CLIENT := client.CONNECTION, EXECUTE := report, TOPIC := 'plant/login/login-anon', PAYLOAD := report_text, QOS := 1);

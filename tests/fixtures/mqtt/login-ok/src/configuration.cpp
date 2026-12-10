@@ -97,7 +97,7 @@ MQTT_SUBSCRIBE::MQTT_SUBSCRIBE()
 
 void MQTT_SUBSCRIBE::operator()() {
     RECEIVED = false;
-    if (iec_bool_and(EXECUTE, !EXECUTE_PREV)) {
+    if (iec_bool_and(iec_bool_and(EXECUTE, !EXECUTE_PREV), !ACTIVE)) {
         uint8_t slot = CLIENT.SLOT.get();
               uint8_t sub = 0;
               openplc_mqtt_err err = openplc_mqtt_subscribe_start(slot, TOPIC_FILTER.c_str(), TOPIC_FILTER.length(), QOS.get(), &sub);
@@ -116,6 +116,10 @@ void MQTT_SUBSCRIBE::operator()() {
               LOST_COUNT = status.lost_count;
               ERROR = err != OPENPLC_MQTT_ERR_OK;
               ERROR_ID = (int32_t)err;
+              if (err == OPENPLC_MQTT_ERR_SUBSCRIPTION_REFUSED || err == OPENPLC_MQTT_ERR_ACK_TIMEOUT ||
+                  err == OPENPLC_MQTT_ERR_CONNECTION_LOST || err == OPENPLC_MQTT_ERR_INVALID_INPUT) {
+                ACTIVE = false;
+              }
               if (status.subscribed) {
                 char topic[MQTT_STRING_LENGTH];
                 char payload[MQTT_PAYLOAD_LENGTH];

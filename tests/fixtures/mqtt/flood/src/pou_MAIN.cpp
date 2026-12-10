@@ -6,7 +6,7 @@
 namespace strucpp {
 
 Program_MAIN::Program_MAIN()
-    : SUB_GO(false), LOST_REPORT_AT(0), SCANS(0), ENABLE1(true), SEND(false), PAYLOAD(""), STEP(0), P1_CODE(-1), TC55_AT(0), SAW_BUSY(0), SAW_DONE(0), CONNECTED_AT(0), WAS_CONNECTED(false), LOST(0), LOST_CODE(0), REPORT(false), REPORT_AT(0), REPORT_TEXT(""), REPORTED_LOGIN(false)
+    : SUB_GO(false), LOST_REPORT_AT(0), SCANS(0), ENABLE1(true), SEND(false), PAYLOAD(""), STEP(0), P1_CODE(-1), TC55_AT(0), SAW_BUSY(0), SAW_DONE(0), CONNECTED_AT(0), WAS_CONNECTED(false), LOST(0), LOST_CODE(0), REPORT(false), REPORT_AT(0), REPORT_TEXT(""), REPORTED_LOGIN(false), EDGES(0), STATE_REPORT_AT(0), RX_PENDING(false), RX_TEXT("")
 {
 }
 
@@ -82,6 +82,17 @@ void Program_MAIN::run() {
     if (iec_bool_and((iec_bool_or(iec_bool_or(3 == 5, 3 == 6), 3 == 7)), CLIENT.CONNECTED)) {
         SUB_GO = true;
     }
+    if (iec_bool_and(iec_bool_and(3 == 8, CLIENT.CONNECTED), EDGES < 20)) {
+        if (SUB_GO) {
+            SUB_GO = false;
+        } else {
+            SUB_GO = true;
+            EDGES = EDGES + 1;
+            if (EDGES == 20) {
+                STATE_REPORT_AT = SCANS + 200;
+            }
+        }
+    }
     SUB.CLIENT = CLIENT.CONNECTION;
     SUB.EXECUTE = SUB_GO;
     SUB.TOPIC_FILTER = "plant/+/cmd";
@@ -148,6 +159,29 @@ void Program_MAIN::run() {
         REPORT_TEXT = CONCAT(IECString<254>(static_cast<IEC_STRING>("lostcount=")), TO_STRING(TO_DINT(SUB.LOST_COUNT)));
         REPORT = true;
         LOST_REPORT_AT = SCANS + 100;
+    } else if (3 == 8) {
+        if (SUB.RECEIVED) {
+            RX_TEXT = CONCAT(IECString<254>(static_cast<IEC_STRING>("rx=")), SUB.TOPIC);
+            RX_TEXT = CONCAT(RX_TEXT, IECString<254>(static_cast<IEC_STRING>("=")));
+            RX_TEXT = CONCAT(RX_TEXT, SUB.PAYLOAD);
+            RX_PENDING = true;
+        }
+        if (iec_bool_and(iec_bool_and(!REPORT, !REP.DONE), !REP.ERROR)) {
+            if (iec_bool_and(STATE_REPORT_AT > 0, SCANS >= STATE_REPORT_AT)) {
+                if (SUB.SUBSCRIBED) {
+                    REPORT_TEXT = "sub=1;err=";
+                } else {
+                    REPORT_TEXT = "sub=0;err=";
+                }
+                REPORT_TEXT = CONCAT(REPORT_TEXT, TO_STRING(SUB.ERROR_ID));
+                REPORT = true;
+                STATE_REPORT_AT = 0;
+            } else if (iec_bool_and(RX_PENDING, STATE_REPORT_AT == 0)) {
+                REPORT_TEXT = RX_TEXT;
+                REPORT = true;
+                RX_PENDING = false;
+            }
+        }
     }
     REP.CLIENT = CLIENT.CONNECTION;
     REP.EXECUTE = REPORT;

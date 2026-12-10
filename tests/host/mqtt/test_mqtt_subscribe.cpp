@@ -19,6 +19,9 @@ static const int QUEUE_DEPTH = 16;
 /** Largest payload Runtime v4 accepts, in bytes. */
 static const size_t MAX_PAYLOAD = 1024;
 
+/** Largest topic filter Runtime v4 accepts, in bytes. */
+static const size_t MAX_FILTER = 254;
+
 /** Connections and subscriptions per connection Runtime v4 holds. */
 static const int MAX_CONNECTIONS = 16;
 static const int MAX_SUBSCRIPTIONS = 16;
@@ -423,6 +426,58 @@ static void unsubscribe_drops_the_subscription()
     release(c);
 }
 
+enum class FilterCall
+{
+    Subscribe,
+    Unsubscribe
+};
+
+/** A well-formed filter plant/aaa...a of `length` bytes. */
+static std::string filter_of(size_t length)
+{
+    return "plant/" + std::string(length - 6, 'a');
+}
+
+/** True when any UNSUBSCRIBE the broker read carried `filter`. */
+static bool unsubscribed_on(const fake_mqtt::Broker &broker, const std::string &filter)
+{
+    for (const auto &u : broker.unsubscribes())
+        for (const auto &f : u.filters)
+            if (f == filter)
+                return true;
+    return false;
+}
+
+/** AC15 b3 / AC14 b3 (BR46): a 255-byte TOPIC_FILTER is refused with TOO_LONG (11) at once and never sent; a 254-byte one is accepted and sent whole. */
+static void over_long_filter_is_refused_never_sent(FilterCall call)
+{
+    const bool sub_call = call == FilterCall::Subscribe;
+    const char *name = sub_call ? "subscribe_start" : "unsubscribe_start";
+    std::printf("too long: %s with a 255-byte filter answers TOO_LONG and sends nothing; 254 bytes are accepted\n",
+                name);
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    const std::string over = filter_of(MAX_FILTER + 1);
+    const std::string at_limit = filter_of(MAX_FILTER);
+    uint8_t sub = 0;
+    uint16_t job = 0;
+
+    openplc_mqtt_err over_rc = sub_call ? subscribe(c, over, 1, &sub) : unsubscribe(c, over, &job);
+    std::printf("  %s with %zu bytes returned %d\n", name, over.size(), static_cast<int>(over_rc));
+    CHECK(over_rc == OPENPLC_MQTT_ERR_TOO_LONG, "the 255-byte filter answers TOO_LONG (11) at once");
+
+    openplc_mqtt_err limit_rc = sub_call ? subscribe(c, at_limit, 1, &sub) : unsubscribe(c, at_limit, &job);
+    CHECK(limit_rc == OPENPLC_MQTT_ERR_OK, "the 254-byte filter answers OK");
+    bool sent = scan_until(
+        {&c}, [&] { return sub_call ? subscribed_on(broker, 0, at_limit) : unsubscribed_on(broker, at_limit); },
+        SERVICE_DEADLINE_MS);
+    CHECK(sent, "the 254-byte filter reaches the broker whole");
+    size_t packets = sub_call ? broker.subscribes().size() : broker.unsubscribes().size();
+    CHECK(packets == 1, "the broker received only the 254-byte filter: the refused one was never sent");
+    release(c);
+}
+
 enum class Malformed
 {
     LengthPastData,
@@ -521,6 +576,8 @@ int main()
             seventeenth_connection_gets_the_limit_code();
             seventeenth_subscription_gets_the_limit_code();
             unsubscribe_drops_the_subscription();
+            over_long_filter_is_refused_never_sent(FilterCall::Subscribe);
+            over_long_filter_is_refused_never_sent(FilterCall::Unsubscribe);
             suback_failure_reports_subscription_refused();
             receive_pop_never_writes_past_the_capacities(ShortBuffer::Topic);
             receive_pop_never_writes_past_the_capacities(ShortBuffer::Payload);

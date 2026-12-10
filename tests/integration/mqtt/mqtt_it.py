@@ -38,6 +38,7 @@ VARIANTS = [
     "two-clients",
     "flood",
     "subscribe",
+    "resubscribe",
     "flood-sub",
     "program-b",
     *TLS_VARIANTS,

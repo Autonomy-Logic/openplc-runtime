@@ -16,6 +16,7 @@ SUB_REPORT = "plant/sub/report"
 FLOOD_REPORT = "plant/flood/report"
 OVERRUN = "scan overrun"
 TC66_OUTAGE_S = 5
+RX_QUIET_S = 3
 FLOOD_PUBLISHERS = 4
 FLOOD_RATE = 1000
 FLOOD_S = 60
@@ -47,6 +48,24 @@ def test_wiring_subscribed_fixture_reads_a_wildcard_message(runtime, broker, sub
     assert broker.wait_connected("sub-plc", 15), broker.log()[-2000:]
 
     assert received(sub, "plant/line2/cmd", "start", 20), sub.payloads(SUB_REPORT)
+
+
+def test_twenty_rising_edges_hold_one_subscription(runtime, broker, subscriber):
+    """F2 / AC17 b1: 20 rising edges of EXECUTE on one MQTT_SUBSCRIBE leave it subscribed with no error, and one message on plant/line1/cmd is read once."""
+    broker.start()
+    sub = subscriber()
+    runtime("resubscribe")
+    assert broker.wait_connected("resub-plc", 15), broker.log()[-2000:]
+
+    state = sub.wait_payload(SUB_REPORT, 20, lambda p: p.startswith(b"sub="))
+    assert state is not None, "the program never reported its state after the 20 edges"
+    assert report_fields(state) == {"sub": "1", "err": "0"}, state
+
+    publish_external("plant/line1/cmd", "once")
+    expected = b"rx=plant/line1/cmd=once"
+    assert sub.wait_payload(SUB_REPORT, 10, lambda p: p == expected) is not None, sub.payloads(SUB_REPORT)
+    time.sleep(RX_QUIET_S)
+    assert [p for p in sub.payloads(SUB_REPORT) if p.startswith(b"rx=")] == [expected]
 
 
 def test_tc66_after_a_broker_outage_the_subscription_receives_again(runtime, broker, subscriber):

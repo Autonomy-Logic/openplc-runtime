@@ -238,6 +238,10 @@ public:
     IEC_DINT REPORT_AT;
     IECStringVar<254> REPORT_TEXT;
     IEC_BOOL REPORTED_LOGIN;
+    IEC_DINT EDGES;
+    IEC_DINT STATE_REPORT_AT;
+    IEC_BOOL RX_PENDING;
+    IECStringVar<254> RX_TEXT;
 
     // Implicit IEC 61131-3 ENO pin (mirrors EN)
     IEC_BOOL ENO = true;

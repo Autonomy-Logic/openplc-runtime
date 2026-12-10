@@ -64,6 +64,7 @@ VARIANTS = {
     "two-clients": {"MODE": "5", "CLIENT_ID": "prog-a-1", "SECOND_ENABLE": "TRUE", "SECOND_ID": "prog-a-2"},
     "flood": {"MODE": "3", "CLIENT_ID": "flood-a", "TOPIC": "plant/flood", "FLOOD_PAYLOAD": FLOOD_PAYLOAD},
     "subscribe": {"MODE": "6", "CLIENT_ID": "sub-plc", "REPORT_TOPIC": "plant/sub/report"},
+    "resubscribe": {"MODE": "8", "CLIENT_ID": "resub-plc", "REPORT_TOPIC": "plant/sub/report"},
     "flood-sub": {
         "MODE": "7",
         "CLIENT_ID": "flood-sub",

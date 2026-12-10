@@ -7,8 +7,8 @@ All of them come from one template, `template/main.st.in`, except two kinds. `pr
 `template/program-b.st`. The `tls-*` variants use `template/tls.st.in`. `make_variants.py` fills the template for
 each variant and writes the project files.
 Each variant's generated Runtime v4 C++ is committed under `<variant>/src`.
-Every program from `main.st.in` also calls MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE. Only `two-clients`, `subscribe` and
-`flood-sub` give MQTT_SUBSCRIBE a rising edge, and none gives one to MQTT_UNSUBSCRIBE.
+Every program from `main.st.in` also calls MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE. Only `two-clients`, `subscribe`,
+`resubscribe` and `flood-sub` give MQTT_SUBSCRIBE a rising edge, and none gives one to MQTT_UNSUBSCRIBE.
 
 | Variant | Broker | Client ID | What the program does | Tests |
 | --- | --- | --- | --- | --- |
@@ -19,6 +19,7 @@ Every program from `main.st.in` also calls MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE. 
 | `two-clients` | 10.0.0.5 | `prog-a-1`, `prog-a-2` | Holds two connections; once `prog-a-1` connects it subscribes to `plant/+/cmd` at QoS 1. | TC68 (program A) |
 | `flood` | 10.0.0.5 | `flood-a` | Publishes 1,024 bytes at QoS 1, with a rising edge every other scan. | AS-RT-04 (program A) |
 | `subscribe` | 10.0.0.5 | `sub-plc` | Once connected it subscribes to `plant/+/cmd` at QoS 1, with one rising edge of `EXECUTE` and never another. Each message it receives is reported on `plant/sub/report` as `rx=<topic>=<payload>`. 200 scans after each reconnection it reports `lost=<n>;lostcode=<code>`. | wiring, TC56, TC66 |
+| `resubscribe` | 10.0.0.5 | `resub-plc` | Once connected it gives MQTT_SUBSCRIBE on `plant/+/cmd` at QoS 1 20 rising edges of `EXECUTE`, one every other scan, and then holds it TRUE. 200 scans after the 20th edge it reports `sub=<SUBSCRIBED 0/1>;err=<ERROR_ID>` once on `plant/sub/report`; after that, each message it receives is reported there as `rx=<topic>=<payload>`. | one subscription per MQTT_SUBSCRIBE instance |
 | `flood-sub` | 10.0.0.5 | `flood-sub` | Once connected it subscribes to `plant/line1/#` at QoS 0 and reads at most one message per scan. While subscribed, it reports `lostcount=<LOST_COUNT>` on `plant/flood/report` every 100 scans. | AS-RT-03 |
 | `program-b` | none | none | Counts scans. | TC68 and AS-RT-04 (replacement, and the no-MQTT baseline) |
 | `tls-public` | `test.mosquitto.org:8886` | `tls-public` | A TLS client with the TLS input left unset, no CA name and no login. | TC70 row 1 |
@@ -42,7 +43,7 @@ The `src/` folders come from the editor's own CLI, built from the editor worktre
 ```bash
 python3 tests/fixtures/mqtt/make_variants.py
 (cd ../openplc-editor && npm run build:cli:dev)
-for v in publish publish-unbound tc63-ok tc63-drop tc63-silent tc63-dns login-anon login-ok login-wrong two-clients flood subscribe flood-sub program-b \
+for v in publish publish-unbound tc63-ok tc63-drop tc63-silent tc63-dns login-anon login-ok login-wrong two-clients flood subscribe resubscribe flood-sub program-b \
          tls-public tls-plant tls-sysca tls-rt02 tls-cert-ec tls-cert-rsa; do
   p="$PWD/tests/fixtures/mqtt/$v"
   rm -rf "$p/src" "$p/build"
