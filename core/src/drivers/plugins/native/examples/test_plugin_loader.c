@@ -7,37 +7,12 @@
 #include <dlfcn.h>
 #include <pthread.h>
 
-// Define plugin_runtime_args_t structure locally (same as in plugin)
-// TODO: Ideally, include from a shared header but avoiding Python dependencies here
-typedef struct
-{
-    // Buffer pointers
-    void *(*bool_input)[8];
-    void *(*bool_output)[8];
-    void **byte_input;
-    void **byte_output;
-    void **int_input;
-    void **int_output;
-    void **dint_input;
-    void **dint_output;
-    void **lint_input;
-    void **lint_output;
-    void **int_memory;
-    void **dint_memory;
-    void **lint_memory;
+// The runtime args the driver passes to init(). plugin_types.h needs no Python headers.
+#include "plugin_types.h"
 
-    // Flush-on-lock image read API
-    void (*image_lock)(void);
-    void (*image_unlock)(void);
-    char plugin_specific_config_file_path[256];
-
-    // Buffer size information
-    int buffer_size;
-    int bits_per_buffer;
-} plugin_runtime_args_t;
-
-// Function pointer types
+// Function pointer types, as in plugin_driver.h
 typedef int (*plugin_init_func_t)(void *);
+typedef int (*plugin_start_loop_func_t)(void);
 
 // Simple no-op image lock for testing (no real image in this harness)
 static pthread_mutex_t test_mutex;
@@ -99,10 +74,16 @@ int main() {
     printf("Plugin initialized successfully!\n");
 
     // Test other functions if they exist
-    void (*start_func)() = (void (*)())dlsym(handle, "start_loop");
+    // Called the way plugin_driver.c calls it: through an int-returning pointer, 0 means started
+    plugin_start_loop_func_t start_func = (plugin_start_loop_func_t)dlsym(handle, "start_loop");
     if (start_func) {
         printf("Found 'start_loop' function, calling it...\n");
-        start_func();
+        result = start_func();
+        if (result != 0) {
+            fprintf(stderr, "Plugin start_loop failed with code: %d\n", result);
+            dlclose(handle);
+            return 1;
+        }
     } else {
         printf("'start_loop' function not found (optional)\n");
     }
