@@ -54,7 +54,7 @@ typedef struct {
     char state[20];
     char mac[18];
     char logged_error[200];
-    char last_alarm[96];
+    char last_alarm[160];
     unsigned losses;
 } device_rt_t;
 
@@ -455,15 +455,17 @@ static void log_alarm(const cJSON *entry)
     const char *network = text_of(entry, "network", "?");
     const char *device = text_of(entry, "device", "?");
     const pn_iomap_device_t *dev = find_device(network, device);
-    char brief[96];
+    char brief[160];
     char line[512];
 
     if (strcmp(text_of(entry, "kind", ""), "abort") == 0) {
         const cJSON *status = cJSON_GetObjectItemCaseSensitive(entry, "pnio_status");
+        const char *code = text_of(status, "code", "?");
+        /* opennet's text ends with the status code. */
         snprintf(brief, sizeof(brief), "AR ended by %s: %s", text_of(entry, "source", "?"),
-                 text_of(status, "text", text_of(status, "code", "?")));
-        plugin_logger_warn(&g_logger, "PROFINET device '%s' (network '%s'): %s (PNIO status %s)",
-                           device, network, brief, text_of(status, "code", "?"));
+                 text_of(status, "text", code));
+        plugin_logger_warn(&g_logger, "PROFINET device '%s' (network '%s'): %s", device, network,
+                           brief);
     } else {
         char subslot[16];
         hex_of(entry, "subslot", subslot, sizeof(subslot));
