@@ -350,7 +350,8 @@ void mqtt_subs_on_unsuback(mqtt_connection *c, const char *filter, size_t filter
 /**
  * Hands a received message to every active subscription whose filter matches
  * `topic`: queued when it fits the profile and the queue, otherwise refused
- * with TOO_LONG or QUEUE_OVERFLOW and counted as lost on overflow.
+ * with TOO_LONG or QUEUE_OVERFLOW and counted as lost on overflow; an
+ * overflow keeps a pending TOO_LONG.
  */
 void mqtt_subs_deliver(mqtt_connection *c, const char *topic, size_t topic_len,
                        const uint8_t *payload, size_t payload_len);

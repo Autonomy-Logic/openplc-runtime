@@ -133,8 +133,10 @@ void mqtt_subs_deliver(mqtt_connection *c, const char *topic, size_t topic_len,
         if (s->count == MQTT_QUEUE_DEPTH)
         {
             atomic_fetch_add_explicit(&s->lost_count, 1u, memory_order_relaxed);
-            atomic_store_explicit(&s->last_error, OPENPLC_MQTT_ERR_QUEUE_OVERFLOW,
-                                  memory_order_relaxed);
+            if (atomic_load_explicit(&s->last_error, memory_order_relaxed) !=
+                OPENPLC_MQTT_ERR_TOO_LONG)
+                atomic_store_explicit(&s->last_error, OPENPLC_MQTT_ERR_QUEUE_OVERFLOW,
+                                      memory_order_relaxed);
             continue;
         }
         mqtt_message *m = &s->queue[(s->head + s->count) % MQTT_QUEUE_DEPTH];

@@ -334,8 +334,9 @@ Protocol-neutral parts the MQTT client runs on:
   dropped as it streams in rather than buffered. Each refusal is reported by the next
   `subscription_poll` of that subscription, which then resets the code from `TOO_LONG` to OK with a
   compare-exchange, so a code stored in between is kept; several refusals between two polls give one
-  report. Every QoS 1 PUBLISH gets its PUBACK, the refused ones included; when the outgoing buffer
-  has no room for it, the service stops reading that connection until it has.
+  report, and a queue overflow does not replace a pending `TOO_LONG`. Every QoS 1 PUBLISH gets its
+  PUBACK, the refused ones included; when the outgoing buffer has no room for it, the service stops
+  reading that connection until it has.
 - Protocol violations close the connection with 16: the broker ending its side of the stream inside a
   packet (a remaining length longer than the bytes that follow), a topic length past the end of the
   packet, a remaining length in 5 bytes, a wildcard or NUL in a received topic name, a second CONNACK,
