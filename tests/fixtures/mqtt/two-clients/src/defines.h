@@ -1,3 +1,3 @@
 #pragma once
 // Program MD5
-#define PROGRAM_MD5 "efa66a7045656a5db8e2632ffc81107a"
+#define PROGRAM_MD5 "b54b2d6a52f3f0bb44938ce5f5687124"

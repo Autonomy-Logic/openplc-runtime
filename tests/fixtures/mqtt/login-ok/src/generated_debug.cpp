@@ -44,7 +44,7 @@ static const StringLeaf debug_string_leaf_24 = { (void*)&g_config.INSTANCE0.SUB.
 static const StringLeaf debug_string_leaf_25 = { (void*)&g_config.INSTANCE0.UNSUB.TOPIC_FILTER, &string_leaf_ops<255> };  // INSTANCE0.UNSUB.TOPIC_FILTER
 static const StringLeaf debug_string_leaf_26 = { (void*)&g_config.INSTANCE0.PAYLOAD, &string_leaf_ops<1024> };  // INSTANCE0.PAYLOAD
 
-const Entry debug_arr_0[103] STRUCPP_DEBUG_FLASH = {
+const Entry debug_arr_0[104] STRUCPP_DEBUG_FLASH = {
     { (void*)&g_config.INSTANCE0.CLIENT.ENABLE, TAG_BOOL, 0 },  // INSTANCE0.CLIENT.ENABLE
     { (void*)&debug_string_leaf_0, TAG_STRING_REF, 0 },  // INSTANCE0.CLIENT.BROKER
     { (void*)&g_config.INSTANCE0.CLIENT.PORT, TAG_UINT, 0 },  // INSTANCE0.CLIENT.PORT
@@ -126,6 +126,7 @@ const Entry debug_arr_0[103] STRUCPP_DEBUG_FLASH = {
     { (void*)&g_config.INSTANCE0.UNSUB.ERROR, TAG_BOOL, 0 },  // INSTANCE0.UNSUB.ERROR
     { (void*)&g_config.INSTANCE0.UNSUB.ERROR_ID, TAG_DINT, 0 },  // INSTANCE0.UNSUB.ERROR_ID
     { (void*)&g_config.INSTANCE0.SUB_GO, TAG_BOOL, 0 },  // INSTANCE0.SUB_GO
+    { (void*)&g_config.INSTANCE0.UNSUB_GO, TAG_BOOL, 0 },  // INSTANCE0.UNSUB_GO
     { (void*)&g_config.INSTANCE0.LOST_REPORT_AT, TAG_DINT, 0 },  // INSTANCE0.LOST_REPORT_AT
     { (void*)&g_config.INSTANCE0.SCANS, TAG_DINT, 0 },  // INSTANCE0.SCANS
     { (void*)&g_config.INSTANCE0.ENABLE1, TAG_BOOL, 0 },  // INSTANCE0.ENABLE1
@@ -155,7 +156,7 @@ const Entry* const debug_arrays[1] STRUCPP_DEBUG_FLASH = {
 };
 
 const uint16_t debug_array_counts[1] STRUCPP_DEBUG_FLASH = {
-    103,
+    104,
 };
 
 const uint8_t debug_array_count = 1;

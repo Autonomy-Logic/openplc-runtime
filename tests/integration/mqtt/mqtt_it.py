@@ -39,6 +39,7 @@ VARIANTS = [
     "flood",
     "subscribe",
     "resubscribe",
+    "unsub-disable",
     "flood-sub",
     "program-b",
     *TLS_VARIANTS,

@@ -426,6 +426,84 @@ static void unsubscribe_drops_the_subscription()
     release(c);
 }
 
+/** Scans `c` until client_poll answered BUSY on 20 scans in a row, so the service thread is held inside its slot. */
+static bool held_by_service(BlockClient &c)
+{
+    int in_a_row = 0;
+    return scan_until(
+        {&c},
+        [&]
+        {
+            in_a_row = c.status.busy ? in_a_row + 1 : 0;
+            return in_a_row >= 20;
+        },
+        SERVICE_DEADLINE_MS);
+}
+
+/** F-P12-2 / AC17 b1: after an unsubscribe ended the subscription, a one-scan disable whose re-enable lands on another slot ends it with CONNECTION_LOST (19) on its old handle, and the same filter subscribes again on the new slot. */
+static void disable_after_unsubscribe_ends_the_old_handle_with_connection_lost()
+{
+    std::printf("unsubscribe then disable: the old handle answers CONNECTION_LOST once its slot closes, even on "
+                "another slot\n");
+    const std::string filter = "plant/line1/cmd";
+    fake_mqtt::Broker broker;
+    BlockClient holder(broker.port());
+    holder.client_id = "hold-plc";
+    BlockClient c(broker.port());
+    CHECK(connect(holder), "the holding client connects");
+    CHECK(connect(c), "the client connects");
+    const uint8_t s1 = c.slot;
+    uint8_t sub = 0;
+    CHECK(subscribe_active(c, filter, 1, &sub), "plant/line1/cmd becomes active on s1");
+
+    uint16_t job = 0;
+    CHECK(unsubscribe(c, filter, &job) == OPENPLC_MQTT_ERR_OK, "unsubscribe_start answers OK");
+    openplc_mqtt_job_status js{};
+    scan_until(
+        {&c},
+        [&]
+        {
+            openplc_mqtt_job_poll(c.slot, job, &js);
+            return !js.busy;
+        },
+        SERVICE_DEADLINE_MS);
+    CHECK(js.done && !js.error, "the job ends DONE on the UNSUBACK");
+    openplc_mqtt_err before_rc = OPENPLC_MQTT_ERR_INVALID_INPUT;
+    auto before = sub_status(s1, sub, &before_rc);
+    CHECK(before_rc == OPENPLC_MQTT_ERR_OK && !before.subscribed,
+          "after the UNSUBACK the old handle answers OK with SUBSCRIBED FALSE");
+
+    mqtt_service_test_hold_slot(holder.slot, true);
+    CHECK(held_by_service(holder), "the service thread is held inside the holding client's slot");
+    c.enable = false;
+    c.scan();
+    c.enable = true;
+    c.scan();
+    const uint8_t s2 = c.slot;
+    mqtt_service_test_hold_slot(holder.slot, false);
+    CHECK(s2 != 0 && s2 != s1, "the re-enable on the next scan lands on another slot");
+
+    openplc_mqtt_err old_rc = OPENPLC_MQTT_ERR_OK;
+    scan_until(
+        {&c},
+        [&]
+        {
+            sub_status(s1, sub, &old_rc);
+            return old_rc != OPENPLC_MQTT_ERR_OK;
+        },
+        SERVICE_DEADLINE_MS);
+    std::printf("  subscription_poll(s1, old handle) returned %d after s1 closed\n", static_cast<int>(old_rc));
+    CHECK(old_rc == OPENPLC_MQTT_ERR_CONNECTION_LOST,
+          "once s1 closed, subscription_poll(s1, old handle) answers CONNECTION_LOST (19)");
+
+    CHECK(connect(c), "the client connects on s2");
+    uint8_t again = 0;
+    CHECK(subscribe_active(c, filter, 1, &again), "subscribe_start of the same filter on s2 becomes active");
+    CHECK(subscribed_on(broker, 2, filter), "the SUBSCRIBE went out on the new connection");
+    release(c);
+    release(holder);
+}
+
 enum class FilterCall
 {
     Subscribe,
@@ -576,6 +654,7 @@ int main()
             seventeenth_connection_gets_the_limit_code();
             seventeenth_subscription_gets_the_limit_code();
             unsubscribe_drops_the_subscription();
+            disable_after_unsubscribe_ends_the_old_handle_with_connection_lost();
             over_long_filter_is_refused_never_sent(FilterCall::Subscribe);
             over_long_filter_is_refused_never_sent(FilterCall::Unsubscribe);
             suback_failure_reports_subscription_refused();

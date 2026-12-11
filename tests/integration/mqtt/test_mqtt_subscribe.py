@@ -4,13 +4,13 @@
 """Runtime v4 MQTT subscriptions end to end: plc_main loading the subscribe fixtures against Mosquitto 2.0.
 
 The `subscribe` program reports each message it receives on plant/sub/report as
-`rx=<topic>=<payload>`, and `flood-sub` reports its LOST_COUNT on plant/flood/report
+`rx=<topic>=<payload>`, and `flood-sub` reports its LOST_COUNT and ERROR_ID on plant/flood/report
 (tests/fixtures/mqtt/README.md). External messages are published on Mosquitto's second port.
 """
 
 import time
 
-from mqtt_it import Flooder, publish_external, report_fields, status
+from mqtt_it import Flooder, publish_external, report_fields, status, wait_until
 
 SUB_REPORT = "plant/sub/report"
 FLOOD_REPORT = "plant/flood/report"
@@ -34,10 +34,28 @@ def received(sub, topic, payload, limit):
     return False
 
 
+def first_received(sub, topic, limit):
+    """Publishes `m<n>` to `topic` once a second, n counting up, until the program reports one; returns that report, or None after `limit` seconds."""
+    end = time.monotonic() + limit
+    n = 0
+    while time.monotonic() < end:
+        n += 1
+        expected = f"rx={topic}=m{n}".encode()
+        publish_external(topic, f"m{n}")
+        if sub.wait_payload(SUB_REPORT, 1.0, lambda p: p == expected) is not None:
+            return expected
+    return None
+
+
 def lost_count(payload):
-    """LOST_COUNT from a `lostcount=<n>` report, or -1 for another payload."""
-    key, _, value = payload.decode(errors="replace").partition("=")
-    return int(value) if key == "lostcount" and value.isdigit() else -1
+    """LOST_COUNT from a `lostcount=<n>;err=<code>` report, or -1 for another payload."""
+    value = report_fields(payload).get("lostcount", "")
+    return int(value) if value.isdigit() else -1
+
+
+def settled(payload):
+    """True for a `lostcount=<n>;err=0` report with n above 0: overflows were counted and ERROR_ID is back to 0."""
+    return lost_count(payload) > 0 and report_fields(payload).get("err") == "0"
 
 
 def test_wiring_subscribed_fixture_reads_a_wildcard_message(runtime, broker, subscriber):
@@ -68,6 +86,23 @@ def test_twenty_rising_edges_hold_one_subscription(runtime, broker, subscriber):
     assert [p for p in sub.payloads(SUB_REPORT) if p.startswith(b"rx=")] == [expected]
 
 
+def test_a_disable_after_an_unsubscribe_ends_the_subscription_and_a_new_edge_subscribes(runtime, broker, subscriber):
+    """F-P12-2 / AC17 b1: after MQTT_UNSUBSCRIBE of the held filter, a client disable ends MQTT_SUBSCRIBE with 19, and the rising edge of CONNECTED after the re-enable subscribes again."""
+    broker.start()
+    sub = subscriber()
+    runtime("unsub-disable")
+    assert broker.wait_connected("unsub-disable", 15), broker.log()[-2000:]
+
+    sample = sub.wait_payload(SUB_REPORT, 20, lambda p: p.startswith(b"sub="))
+    assert sample is not None, "the program never reported its sample after the disable"
+    assert report_fields(sample) == {"sub": "0", "err": "19"}, sample
+
+    got = first_received(sub, "plant/line1/cmd", 20)
+    assert got is not None, sub.payloads(SUB_REPORT)
+    time.sleep(RX_QUIET_S)
+    assert sub.payloads(SUB_REPORT).count(got) == 1, sub.payloads(SUB_REPORT)
+
+
 def test_tc66_after_a_broker_outage_the_subscription_receives_again(runtime, broker, subscriber):
     """TC66 / AC17 b2: Mosquitto down for 5 s; the client reconnects at its 7 s attempt, reports the loss, and plant/+/cmd reads "stop" with no program action."""
     broker.start()
@@ -95,7 +130,7 @@ def test_tc66_after_a_broker_outage_the_subscription_receives_again(runtime, bro
 
 
 def test_as_rt_03_a_message_flood_does_not_stall_the_scan(runtime, broker, subscriber):
-    """AS-RT-03 / SEC04: 4 publishers send 1,000 QoS 0 messages of 1,024 bytes per second to plant/line1/x for 60 s; no scan overrun, LOST_COUNT above 0."""
+    """AS-RT-03 / SEC04 / F-P12-1: 4 publishers send 1,000 QoS 0 messages of 1,024 bytes per second to plant/line1/x for 60 s; no scan overrun, LOST_COUNT above 0, and ERROR_ID back to 0 once the flood stops."""
     broker.start()
     sub = subscriber(topic="plant/flood/#", probe_topic="plant/flood/probe")
     rt = runtime("flood-sub")
@@ -115,5 +150,6 @@ def test_as_rt_03_a_message_flood_does_not_stall_the_scan(runtime, broker, subsc
     assert all(f.sent >= FLOOD_RATE * FLOOD_S * 0.9 for f in flooders), [f.sent for f in flooders]
     assert [line for line in during.splitlines() if OVERRUN in line] == []
     assert status() == "STATUS:RUNNING"
-    lost = sub.wait_payload(FLOOD_REPORT, 15, lambda p: lost_count(p) > 0)
-    assert lost is not None, sub.payloads(FLOOD_REPORT)[-5:]
+    after = len(sub.payloads(FLOOD_REPORT))
+    quiet = wait_until(lambda: [p for p in sub.payloads(FLOOD_REPORT)[after:] if settled(p)], 15)
+    assert quiet, sub.payloads(FLOOD_REPORT)[-5:]

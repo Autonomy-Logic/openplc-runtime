@@ -7,6 +7,7 @@ PROGRAM main
     sub : MQTT_SUBSCRIBE;
     unsub : MQTT_UNSUBSCRIBE;
     sub_go : BOOL;
+    unsub_go : BOOL;
     lost_report_at : DINT;
     scans : DINT;
     enable1 : BOOL := TRUE;
@@ -99,8 +100,15 @@ PROGRAM main
       END_IF;
     END_IF;
   END_IF;
+  IF 7 = 9 THEN
+    sub_go := client.CONNECTED;
+  END_IF;
   sub(CLIENT := client.CONNECTION, EXECUTE := sub_go, TOPIC_FILTER := 'plant/line1/#', QOS := 0);
-  unsub(CLIENT := client.CONNECTION, EXECUTE := FALSE, TOPIC_FILTER := 'plant/line1/#');
+  IF 7 = 9 AND step = 0 AND sub.SUBSCRIBED THEN
+    unsub_go := TRUE;
+    step := 1;
+  END_IF;
+  unsub(CLIENT := client.CONNECTION, EXECUTE := unsub_go, TOPIC_FILTER := 'plant/line1/#');
 
   IF 7 = 1 THEN
     IF step = 1 AND (pub.ERROR OR pub.DONE) THEN
@@ -155,6 +163,8 @@ PROGRAM main
     END_IF;
   ELSIF 7 = 7 AND NOT report AND sub.SUBSCRIBED AND scans >= lost_report_at THEN
     report_text := CONCAT('lostcount=', DINT_TO_STRING(UDINT_TO_DINT(sub.LOST_COUNT)));
+    report_text := CONCAT(report_text, ';err=');
+    report_text := CONCAT(report_text, DINT_TO_STRING(sub.ERROR_ID));
     report := TRUE;
     lost_report_at := scans + 100;
   ELSIF 7 = 8 THEN
@@ -175,6 +185,37 @@ PROGRAM main
         report := TRUE;
         state_report_at := 0;
       ELSIF rx_pending AND state_report_at = 0 THEN
+        report_text := rx_text;
+        report := TRUE;
+        rx_pending := FALSE;
+      END_IF;
+    END_IF;
+  ELSIF 7 = 9 THEN
+    IF sub.RECEIVED THEN
+      rx_text := CONCAT('rx=', sub.TOPIC);
+      rx_text := CONCAT(rx_text, '=');
+      rx_text := CONCAT(rx_text, sub.PAYLOAD);
+      rx_pending := TRUE;
+    END_IF;
+    IF step = 1 AND unsub.DONE THEN
+      unsub_go := FALSE;
+      enable1 := FALSE;
+      state_report_at := scans + 100;
+      step := 2;
+    ELSIF step = 2 AND scans >= state_report_at THEN
+      IF sub.SUBSCRIBED THEN
+        report_text := 'sub=1;err=';
+      ELSE
+        report_text := 'sub=0;err=';
+      END_IF;
+      report_text := CONCAT(report_text, DINT_TO_STRING(sub.ERROR_ID));
+      enable1 := TRUE;
+      step := 3;
+    ELSIF step >= 3 AND client.CONNECTED AND NOT report AND NOT rep.DONE AND NOT rep.ERROR THEN
+      IF step = 3 THEN
+        report := TRUE;
+        step := 4;
+      ELSIF rx_pending THEN
         report_text := rx_text;
         report := TRUE;
         rx_pending := FALSE;
