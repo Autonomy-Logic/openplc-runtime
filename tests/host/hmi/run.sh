@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Autonomy®
 
-# HMI plugin tests per compiler pair: compile-hmi.sh with -Werror (exports, seal),
-# then test_hmi_plugin.cpp plain and under ASan/UBSan when available.
+# HMI plugin tests: the build/hmi swap of compile-hmi.sh (test_compile_hmi_swap.sh), then per
+# compiler pair compile-hmi.sh with -Werror (exports, seal) and test_hmi_plugin.cpp plain and
+# under ASan/UBSan when available.
 
 # HMI_UNIT_DIR: the editor's resources/sources/hmi/unit, which holds hmi_access.h
 # (default ../openplc-editor/resources/sources/hmi/unit).
@@ -12,6 +13,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 HERE="$ROOT/tests/host/hmi"
+bash "$HERE/test_compile_hmi_swap.sh"
 UNIT_DIR="${HMI_UNIT_DIR:-$ROOT/../openplc-editor/resources/sources/hmi/unit}"
 if [ ! -f "$UNIT_DIR/hmi_access.h" ]; then
     echo "hmi_access.h not found in $UNIT_DIR; set HMI_UNIT_DIR to the editor's resources/sources/hmi/unit" >&2
