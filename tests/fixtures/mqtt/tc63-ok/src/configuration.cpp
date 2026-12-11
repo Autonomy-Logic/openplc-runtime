@@ -109,7 +109,7 @@ void MQTT_SUBSCRIBE::operator()() {
                 ACTIVE = false;
                 ERROR = true;
                 ERROR_ID = (int32_t)err;
-              } else if (err == OPENPLC_MQTT_ERR_TOO_LONG && POLL_PREV.get() != (int32_t)OPENPLC_MQTT_ERR_TOO_LONG) {
+              } else if (err == OPENPLC_MQTT_ERR_TOO_LONG) {
                 ERROR = true;
                 ERROR_ID = (int32_t)OPENPLC_MQTT_ERR_TOO_LONG;
               } else if (lost_grew) {
@@ -119,7 +119,6 @@ void MQTT_SUBSCRIBE::operator()() {
                 ERROR = false;
                 ERROR_ID = 0;
               }
-              POLL_PREV = (int32_t)err;
               if (status.subscribed) {
                 char topic[MQTT_STRING_LENGTH];
                 char payload[MQTT_PAYLOAD_LENGTH];
@@ -144,7 +143,6 @@ void MQTT_SUBSCRIBE::operator()() {
               SUB_SLOT = slot;
               SUB = sub;
               ACTIVE = err == OPENPLC_MQTT_ERR_OK;
-              POLL_PREV = (int32_t)OPENPLC_MQTT_ERR_OK;
               SUBSCRIBED = false;
               LOST_COUNT = 0;
               ERROR = err != OPENPLC_MQTT_ERR_OK;

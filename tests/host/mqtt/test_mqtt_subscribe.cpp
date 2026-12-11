@@ -219,6 +219,51 @@ static void over_long_message_is_refused_never_cut()
     release(c);
 }
 
+/** AC15 b3 (BR46): two 1,025-byte messages in one hold are each reported by one poll (11, OK, 11, OK); a 1,024-byte message then arrives whole. */
+static void every_over_long_message_of_a_hold_is_reported_once()
+{
+    std::printf("TC57: two 1,025-byte messages in one hold give TOO_LONG, OK, TOO_LONG, OK; 1,024 bytes then arrive\n");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    uint8_t sub = 0;
+    CHECK(subscribe_active(c, "plant/line1/cmd", 1, &sub), "the subscription on plant/line1/cmd becomes active");
+    auto first_report = [&](openplc_mqtt_err *rc)
+    {
+        return scan_until(
+            {&c},
+            [&]
+            {
+                sub_status(c.slot, sub, rc);
+                return *rc != OPENPLC_MQTT_ERR_OK;
+            },
+            SERVICE_DEADLINE_MS);
+    };
+
+    broker.publish_to(0, "plant/line1/cmd", std::string(MAX_PAYLOAD + 1, 'x'), 1, 1);
+    openplc_mqtt_err first = OPENPLC_MQTT_ERR_OK;
+    CHECK(first_report(&first) && first == OPENPLC_MQTT_ERR_TOO_LONG, "the first over-long message is reported: 11");
+    openplc_mqtt_err after_first = OPENPLC_MQTT_ERR_INVALID_INPUT;
+    auto st = sub_status(c.slot, sub, &after_first);
+    std::printf("  the poll after the first report returned %d\n", static_cast<int>(after_first));
+    CHECK(after_first == OPENPLC_MQTT_ERR_OK && st.last_error_code == OPENPLC_MQTT_ERR_OK && st.subscribed,
+          "the next poll answers OK with SUBSCRIBED TRUE: TOO_LONG is reported once, not latched");
+
+    broker.publish_to(0, "plant/line1/cmd", std::string(MAX_PAYLOAD + 1, 'z'), 1, 2);
+    openplc_mqtt_err second = OPENPLC_MQTT_ERR_OK;
+    CHECK(first_report(&second) && second == OPENPLC_MQTT_ERR_TOO_LONG,
+          "the second over-long message of the same hold is reported: 11");
+    openplc_mqtt_err after_second = OPENPLC_MQTT_ERR_INVALID_INPUT;
+    st = sub_status(c.slot, sub, &after_second);
+    CHECK(after_second == OPENPLC_MQTT_ERR_OK && st.subscribed, "the poll after the second report answers OK");
+
+    broker.publish_to(0, "plant/line1/cmd", std::string(MAX_PAYLOAD, 'y'), 1, 3);
+    auto got = receive(c, sub, 1);
+    CHECK(got.size() == 1 && got[0].payload == std::string(MAX_PAYLOAD, 'y'),
+          "a 1,024-byte message then arrives whole");
+    release(c);
+}
+
 enum class LongTopic
 {
     FitsTheBuffer,
@@ -647,6 +692,7 @@ int main()
             wildcard_subscription_reads_payload_and_actual_topic();
             only_matching_subscriptions_receive();
             over_long_message_is_refused_never_cut();
+            every_over_long_message_of_a_hold_is_reported_once();
             over_long_topic_is_refused_never_dropped_silently(LongTopic::FitsTheBuffer);
             over_long_topic_is_refused_never_dropped_silently(LongTopic::OverTheBuffer);
             full_queue_refuses_and_counts(0);

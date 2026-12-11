@@ -162,7 +162,6 @@ public:
     IEC_BOOL ACTIVE;
     IEC_USINT SUB_SLOT;
     IEC_USINT SUB;
-    IEC_DINT POLL_PREV;
 
     // Implicit IEC 61131-3 ENO pin (mirrors EN)
     IEC_BOOL ENO = true;
