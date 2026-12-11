@@ -568,7 +568,8 @@ static mqtt_subscription *sub_entry(mqtt_connection *c, uint8_t sub)
 }
 
 /** C1 subscription_poll: reads a subscription's atomics by the slot it started on; a handle of an
- * earlier use answers CONNECTION_LOST. */
+ * earlier use answers CONNECTION_LOST. A TOO_LONG it reads is returned once and reset to OK by a
+ * compare-exchange, so a code stored after the read stays. */
 static openplc_mqtt_err svc_subscription_poll(uint8_t slot, uint8_t sub,
                                               openplc_mqtt_subscription_status *st)
 {
@@ -595,6 +596,12 @@ static openplc_mqtt_err svc_subscription_poll(uint8_t slot, uint8_t sub,
     if (before != sub || after != sub)
         return st->last_error_code;
 
+    if (code == OPENPLC_MQTT_ERR_TOO_LONG)
+    {
+        int expected = OPENPLC_MQTT_ERR_TOO_LONG;
+        atomic_compare_exchange_strong_explicit(&s->last_error, &expected, OPENPLC_MQTT_ERR_OK,
+                                                memory_order_acq_rel, memory_order_acquire);
+    }
     st->subscribed      = state == MQTT_SUB_ACTIVE;
     st->lost_count      = lost;
     st->last_error_code = (openplc_mqtt_err)code;

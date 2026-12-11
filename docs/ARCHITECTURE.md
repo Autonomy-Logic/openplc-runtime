@@ -331,7 +331,10 @@ Protocol-neutral parts the MQTT client runs on:
   the topic is dropped unread and every active subscription of the connection whose filter has a
   wildcard (`+` or `#`) reports it, since only such a filter can match a topic over 254 bytes. A
   subscription without a wildcard never gets it. Both keep the connection open, and a larger packet is
-  dropped as it streams in rather than buffered. Every QoS 1 PUBLISH gets its PUBACK, the refused ones included; when the outgoing buffer
+  dropped as it streams in rather than buffered. Each refusal is reported by the next
+  `subscription_poll` of that subscription, which then resets the code from `TOO_LONG` to OK with a
+  compare-exchange, so a code stored in between is kept; several refusals between two polls give one
+  report. Every QoS 1 PUBLISH gets its PUBACK, the refused ones included; when the outgoing buffer
   has no room for it, the service stops reading that connection until it has.
 - Protocol violations close the connection with 16: the broker ending its side of the stream inside a
   packet (a remaining length longer than the bytes that follow), a topic length past the end of the
@@ -393,7 +396,8 @@ A block call never waits:
   call. The status itself is read from atomics.
 - `publish_start`, `unsubscribe_start`, `subscribe_start`, `job_poll` and `subscription_poll` take no
   lock: a request claims a job or a subscription with a compare-and-swap, copies its inputs into it and
-  hands it to the service; the polls read atomics.
+  hands it to the service; the polls read atomics, and `subscription_poll` resets a `TOO_LONG` it read
+  with a compare-and-swap.
 - `receive_pop` takes the slot lock with a try-lock only; while the service holds the slot it returns 0
   (no message this call) and the message waits for a later call.
 
