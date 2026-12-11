@@ -279,7 +279,10 @@ Protocol-neutral parts the MQTT client runs on:
 - 16 connection slots, allocated statically before any program runs, each with 32 publish and
   unsubscribe jobs and 16 subscriptions of 16 queued messages each (`mqtt_internal.h`, about 6 MB in
   all). Topics, topic filters and strings are at most 254 bytes, payloads at most 1,024 bytes, as the
-  editor's Runtime v4 MQTT profile declares.
+  editor's Runtime v4 MQTT profile declares. A topic, topic filter or payload over its limit given to
+  `publish_start`, `subscribe_start` or `unsubscribe_start` answers `TOO_LONG` at once and is never
+  sent; the length is checked before the filter's syntax, so an over-long malformed filter is also
+  `TOO_LONG`.
 - Packets are built and parsed with the vendored coreMQTT v2.3.1 serializer
   (`core/src/plc_app/mqtt/coreMQTT/`, MIT, listed in `security/components.json`); the sessions drive the
   non-blocking sockets themselves, so no coreMQTT call waits on the network. The coreMQTT
