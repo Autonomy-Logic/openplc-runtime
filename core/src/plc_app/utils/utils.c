@@ -100,7 +100,6 @@ void set_realtime_priority(void)
 
     // Default timer slack (50us) directly becomes wake-up jitter on
     // clock_nanosleep(TIMER_ABSTIME). PR_SET_TIMERSLACK is per-thread.
-    // prctl() is Linux-only; other POSIX systems (e.g. QNX) have no timer slack.
 #ifdef __linux__
     if (prctl(PR_SET_TIMERSLACK, 1UL, 0, 0, 0) != 0)
     {

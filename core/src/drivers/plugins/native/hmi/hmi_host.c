@@ -1308,8 +1308,6 @@ static int prepare_socket_dir(void)
         return -1;
     }
 #ifdef __QNXNTO__
-    /* QNX 8.0: fchmod() on a descriptor opened with O_DIRECTORY fails with ENOSYS. The S_ISDIR
-     * check below still refuses anything that is not a directory. */
     const int dflags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC;
 #else
     const int dflags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
@@ -1375,8 +1373,6 @@ static int start_thread(pthread_t *t, void *(*fn)(void *))
     rc = pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
     if (rc == 0)
         rc = pthread_attr_setschedpolicy(&attr, SCHED_OTHER);
-    /* Ordinary SCHED_OTHER priority: 0 on Linux. QNX reserves 0 for its idle thread,
-     * and its minimum, 1, is below the 10 that ordinary threads run at. */
 #ifdef __QNXNTO__
     sp.sched_priority = 10;
 #else
