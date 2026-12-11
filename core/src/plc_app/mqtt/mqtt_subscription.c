@@ -210,7 +210,10 @@ void mqtt_subs_close(mqtt_connection *c)
     {
         mqtt_subscription *s = &c->subs[i];
         int state            = sub_state(s);
-        if (state != MQTT_SUB_FREE && state != MQTT_SUB_FILLING && state != MQTT_SUB_ENDED)
+        if (state == MQTT_SUB_ENDED && atomic_load_explicit(&s->handle, memory_order_acquire) != 0)
+            atomic_store_explicit(&s->last_error, OPENPLC_MQTT_ERR_CONNECTION_LOST,
+                                  memory_order_relaxed);
+        else if (state != MQTT_SUB_FREE && state != MQTT_SUB_FILLING && state != MQTT_SUB_ENDED)
             mqtt_subs_end(c, s, OPENPLC_MQTT_ERR_CONNECTION_LOST);
     }
 }

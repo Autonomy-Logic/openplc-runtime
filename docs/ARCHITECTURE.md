@@ -315,8 +315,10 @@ Protocol-neutral parts the MQTT client runs on:
   `ACK_TIMEOUT`. A subscribe in flight when the connection drops or the program disables the client
   ends with `CONNECTION_LOST` and is not sent again. An active subscription survives a drop: it reads
   not subscribed until the client reconnects, is subscribed again with no program action, and keeps the
-  messages it had queued. An ended subscription stays readable until its entry is reused or another
-  MQTT_CLIENT takes the slot; a handle of an earlier use then answers `CONNECTION_LOST`.
+  messages it had queued. A disable or a PLC stop ends every subscription of the connection with
+  `CONNECTION_LOST`, one an unsubscribe already ended included. An ended subscription stays readable
+  until its entry is reused or another MQTT_CLIENT takes the slot; a handle of an earlier use then
+  answers `CONNECTION_LOST`.
 - Unsubscribe: a job like a publish (`job_poll`). The UNSUBACK ends it DONE and ends every active
   subscription with that exact filter; no UNSUBACK within 10 s is `ACK_TIMEOUT`, a drop or a disable is
   `CONNECTION_LOST`.
