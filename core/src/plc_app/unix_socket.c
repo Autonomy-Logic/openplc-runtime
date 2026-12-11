@@ -134,9 +134,6 @@ static bool spawn_transition_worker(PLCState target)
         free(arg);
         return false;
     }
-    /* Ordinary SCHED_OTHER priority. Linux has one, 0. QNX schedules SCHED_OTHER
-     * by fixed priority and starts ordinary threads at 10; its minimum, 1, would
-     * leave the worker below every other thread. */
 #ifdef __QNXNTO__
     struct sched_param sp = {.sched_priority = 10};
 #else

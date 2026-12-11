@@ -289,8 +289,7 @@ static void link_down(bool stop_bus)
     g_linked = false;
 }
 
-/* Link setup (JSON parsing, allocation, blocking calls) runs at normal scheduling:
- * SCHED_OTHER at the ordinary priority, 0 on Linux and 10 on QNX (see unix_socket.c). */
+/* Link setup (JSON parsing, allocation, blocking calls) runs at normal scheduling. */
 static void drop_relay_priority(void)
 {
 #ifdef __QNXNTO__
