@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 
-// Host test: what the network service does over time, on fake time. The test
-// installs a fake clock through the netsvc_test_set_clock seam and advances it
-// in steps of 100 ms, giving the service up to 20 ms of real time after each
-// step; the service loop wakes at least every 10 ms. No case sleeps through a
-// real backoff or timeout. Needs OPENPLC_MQTT_TEST_HOOKS.
+// Host test: what the network service does over time, on a fake clock installed
+// through netsvc_test_set_clock and advanced in 100 ms steps, so no case sleeps
+// through a real backoff or timeout. Needs OPENPLC_MQTT_TEST_HOOKS.
 
 #include "fake_clock.h"
 #include "mqtt_harness.h"

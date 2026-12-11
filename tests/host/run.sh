@@ -2,13 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Autonomy®
 
-# Host tests: plain C++17 executables, no framework, no device. For
-# runtime code Ceedling cannot reach (uses std::thread/mutex) and that
-# needs no plc_main. Add a test by appending it to TESTS below.
-# The HMI plugin's socket and build tests need the editor's hmi_access.h: tests/host/hmi/run.sh.
-# --sanitize builds and runs every test with AddressSanitizer and
-# UndefinedBehaviorSanitizer; any report fails the test. Test names
-# (the source's base name, such as test_mqtt_tls) run only those tests.
+# Host tests: plain C++17 executables for runtime code that needs no plc_main;
+# add a test to TESTS below. --sanitize runs them with AddressSanitizer and
+# UndefinedBehaviorSanitizer; test names run only those. HMI tests:
+# tests/host/hmi/run.sh.
 
 set -euo pipefail
 

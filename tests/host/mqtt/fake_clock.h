@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Autonomy®
 
 // Fake time for the MQTT host tests: a millisecond counter installed as the
-// network service's clock through the netsvc_test_set_clock seam
-// (OPENPLC_MQTT_TEST_HOOKS). Only the test advances it, so it never moves
-// while the test waits in real time. Test tooling only; it has no tests of its own.
+// network service's clock through netsvc_test_set_clock
+// (OPENPLC_MQTT_TEST_HOOKS). Only the test advances it. Test tooling only.
 
 #ifndef MQTT_FAKE_CLOCK_H
 #define MQTT_FAKE_CLOCK_H

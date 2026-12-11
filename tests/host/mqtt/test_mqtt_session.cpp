@@ -2,10 +2,8 @@
 // Copyright (c) 2026 Autonomy®
 
 // Host test: MQTT sessions on the network service, driven through the C1 calls
-// the blocks make (bridge bound to the service's ops table) against a scripted
-// broker on 127.0.0.1. The harness captures the log, so a test can check no
-// secret reaches it.
-// Needs OPENPLC_MQTT_TEST_HOOKS for mqtt_service_test_hold_slot.
+// the blocks make against a scripted broker on 127.0.0.1, with the log
+// captured. Needs OPENPLC_MQTT_TEST_HOOKS for mqtt_service_test_hold_slot.
 
 #include "mqtt_harness.h"
 
@@ -32,8 +30,6 @@ static openplc_mqtt_err publish(const BlockClient &c, const std::string &topic, 
                                       reinterpret_cast<const uint8_t *>(payload.data()), payload.size(), qos, false,
                                       job);
 }
-
-/* ---- cases -------------------------------------------------------------- */
 
 /** TC55 / AC15 b1: one QoS 1 publish reaches the broker once, byte-identical, and its job goes BUSY then DONE. */
 static void publish_arrives_once_unchanged()

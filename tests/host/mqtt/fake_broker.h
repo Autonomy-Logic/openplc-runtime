@@ -2,10 +2,8 @@
 // Copyright (c) 2026 Autonomy®
 
 // Scripted MQTT 3.1.1 broker for host tests: a TCP server on 127.0.0.1 that
-// records every packet it reads and answers CONNECT, PUBLISH, SUBSCRIBE,
-// UNSUBSCRIBE and PINGREQ as the test scripts it. It can also send the client
-// any PUBLISH or raw bytes, and refuse connections while recording when each
-// attempt arrived. Test tooling only; it has no tests of its own.
+// records every packet it reads, answers as the test scripts it, and can send
+// the client any PUBLISH or raw bytes or refuse connections. Test tooling only.
 
 #ifndef MQTT_FAKE_BROKER_H
 #define MQTT_FAKE_BROKER_H

@@ -3,8 +3,7 @@
 
 // Host test: subscriptions on the network service, driven through the C1 calls
 // MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE make, against a scripted broker on
-// 127.0.0.1 that sends the client well-formed and malformed packets. Run it
-// under the sanitizers with tests/host/run.sh --sanitize.
+// 127.0.0.1 that sends well-formed and malformed packets.
 
 #include "mqtt_harness.h"
 
@@ -264,7 +263,7 @@ static void every_over_long_message_of_a_hold_is_reported_once()
     release(c);
 }
 
-/** F-P14-1 / AC15 b3 (BR46): a 1,025-byte message then 17 short ones before any poll give 11 with LOST_COUNT 1, then OK; m1..m16 are read whole: the overflow does not replace the pending TOO_LONG. */
+/** AC15 b3 (BR46): a 1,025-byte message then 17 short ones before any poll give 11 with LOST_COUNT 1, then OK; m1..m16 are read whole: the overflow does not replace the pending TOO_LONG. */
 static void overflow_keeps_a_pending_too_long()
 {
     std::printf("TC57+TC58: a 1,025-byte message then 17 short ones give TOO_LONG with LOST_COUNT 1, then OK\n");
@@ -528,7 +527,7 @@ static bool held_by_service(BlockClient &c)
         SERVICE_DEADLINE_MS);
 }
 
-/** F-P12-2 / AC17 b1: after an unsubscribe ended the subscription, a one-scan disable whose re-enable lands on another slot ends it with CONNECTION_LOST (19) on its old handle, and the same filter subscribes again on the new slot. */
+/** AC17 b1: after an unsubscribe ended the subscription, a one-scan disable whose re-enable lands on another slot ends it with CONNECTION_LOST (19) on its old handle, and the same filter subscribes again on the new slot. */
 static void disable_after_unsubscribe_ends_the_old_handle_with_connection_lost()
 {
     std::printf("unsubscribe then disable: the old handle answers CONNECTION_LOST once its slot closes, even on "

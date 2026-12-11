@@ -3,9 +3,7 @@
 
 // Shared harness of the MQTT host tests: the CHECK counter, the captured log,
 // one MQTT_CLIENT as a program holds it, the scan loop, the subscription calls
-// and the service start and stop around the cases. Each test executable is one
-// translation unit, so the log functions defined here link once. Test tooling
-// only; it has no tests of its own.
+// and the service start and stop around the cases. Test tooling only.
 
 #ifndef MQTT_HARNESS_H
 #define MQTT_HARNESS_H

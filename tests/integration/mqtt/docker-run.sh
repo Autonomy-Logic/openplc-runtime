@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Autonomy®
 
-# Runs the MQTT integration suite in a container: builds the runtime's dev image and the
-# test image on top of it, then runs run.sh --container with NET_ADMIN (addresses and
-# nftables) and SYS_NICE (SCHED_FIFO). Needs Docker usable without sudo. Exits with
-# pytest's exit code. Usage, from the runtime root:
+# Runs the MQTT integration suite in a container: builds the runtime's dev image
+# and the test image, then runs run.sh --container with NET_ADMIN and SYS_NICE.
+# Usage, from the runtime root:
 #   bash tests/integration/mqtt/docker-run.sh [pytest args]
 
 set -euo pipefail

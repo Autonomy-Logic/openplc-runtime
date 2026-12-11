@@ -168,10 +168,10 @@ def prepare_tls_variant(generated, name, pki):
     certificate table and, for a client-certificate variant, its per-run private key in place of
     KEY_MARK.
 
-    The table, `mqtt_it_certs.cpp`, has the shape of phase 07's generated file: it includes
-    openplc_mqtt.h and holds only the strong definitions, "plant-ca" (Plant CA 2026) and
-    "plc01-cert", the variant's client certificate. The key must replace exactly one literal
-    and fit CLIENT_KEY's 2048 bytes as an escaped C++ literal.
+    The table, `mqtt_it_certs.cpp`, has the shape of the editor's generated
+    openplc_project_certs.cpp: it includes openplc_mqtt.h and holds only the strong definitions,
+    "plant-ca" (Plant CA 2026) and "plc01-cert", the variant's client certificate. The key must
+    replace exactly one literal and fit CLIENT_KEY's 2048 bytes as an escaped C++ literal.
     """
     client = TLS_VARIANTS[name] or "client-plc01"
     certs = [

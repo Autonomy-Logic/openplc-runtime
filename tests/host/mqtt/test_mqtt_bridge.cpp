@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 
-// Host test: the program-side bridge (mqtt_bridge.c) forwards the C1 calls to the
-// ops table plc_main binds with openplc_mqtt_bind, refuses a table of another API
-// version, and drops the table on unbind. Links the real bridge; the ops table is
-// a recording fake.
+// Host test: the program-side bridge (mqtt_bridge.c) forwards the C1 calls to
+// the ops table plc_main binds with openplc_mqtt_bind, refuses a table of
+// another API version and drops the table on unbind, against a recording fake.
 
 #include "include/openplc_mqtt.h"
 #include "include/openplc_mqtt_bind.h"

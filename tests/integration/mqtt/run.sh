@@ -2,17 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Autonomy®
 
-# MQTT integration suite runner, in one of two isolated namespaces:
+# MQTT integration suite runner, in an isolated network namespace:
 #   container: bash tests/integration/mqtt/docker-run.sh [pytest args]
-#              (runs this script as run.sh --container inside the test image)
 #   host:      sudo unshare --net --mount --fork bash tests/integration/mqtt/run.sh [pytest args]
-# In either one it puts 10.0.0.5, 10.0.0.6, 10.0.0.53, 10.0.0.66 and 10.0.0.99 on lo. It drops every
-# packet to 10.0.0.99 and counts connection attempts with nftables. It also starts a TCP server
-# on 10.0.0.6:1883 and a UDP DNS server on 10.0.0.53:53, neither of which ever answers.
-# The conftest builds the runtime and the fixture programs in a scratch copy and starts
-# plc_main, the log server, Mosquitto and the stalling servers. A fixture points the
-# resolver at 10.0.0.53 for TC63's DNS row only, and the TLS tests map broker.plant.local to
-# 10.0.0.66 in /etc/hosts, restored after each test.
 
 set -euo pipefail
 
