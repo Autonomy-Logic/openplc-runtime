@@ -264,6 +264,49 @@ static void every_over_long_message_of_a_hold_is_reported_once()
     release(c);
 }
 
+/** F-P14-1 / AC15 b3 (BR46): a 1,025-byte message then 17 short ones before any poll give 11 with LOST_COUNT 1, then OK; m1..m16 are read whole: the overflow does not replace the pending TOO_LONG. */
+static void overflow_keeps_a_pending_too_long()
+{
+    std::printf("TC57+TC58: a 1,025-byte message then 17 short ones give TOO_LONG with LOST_COUNT 1, then OK\n");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    uint8_t sub = 0;
+    uint8_t barrier = 0;
+    CHECK(subscribe_active(c, "plant/line1/cmd", 1, &sub), "the subscription on plant/line1/cmd becomes active");
+    CHECK(subscribe_active(c, "plant/line2/cmd", 0, &barrier), "the barrier subscription becomes active");
+
+    broker.publish_to(0, "plant/line1/cmd", std::string(MAX_PAYLOAD + 1, 'x'), 1, 1);
+    const int shorts = QUEUE_DEPTH + 1;
+    for (int i = 1; i <= shorts; ++i)
+        broker.publish_to(0, "plant/line1/cmd", "m" + std::to_string(i), 1, static_cast<uint16_t>(i + 1));
+    broker.publish_to(0, "plant/line2/cmd", "barrier", 0);
+    auto handled = receive(c, barrier, 1);
+    CHECK(handled.size() == 1 && handled[0].payload == "barrier",
+          "the barrier after the burst arrives, so the service handled the burst before the first poll");
+
+    openplc_mqtt_err first = OPENPLC_MQTT_ERR_INVALID_INPUT;
+    auto st = sub_status(c.slot, sub, &first);
+    std::printf("  the first poll returned %d with LOST_COUNT %u\n", static_cast<int>(first),
+                static_cast<unsigned>(st.lost_count));
+    CHECK(first == OPENPLC_MQTT_ERR_TOO_LONG && st.lost_count == 1,
+          "the first poll answers TOO_LONG (11) with LOST_COUNT 1: the overflow did not replace the pending 11");
+    openplc_mqtt_err second = OPENPLC_MQTT_ERR_INVALID_INPUT;
+    st = sub_status(c.slot, sub, &second);
+    std::printf("  the next poll returned %d\n", static_cast<int>(second));
+    CHECK(second == OPENPLC_MQTT_ERR_OK && st.lost_count == 1 && st.subscribed,
+          "the next poll answers OK, LOST_COUNT stays 1 and SUBSCRIBED stays TRUE");
+
+    auto got = receive(c, sub, static_cast<size_t>(QUEUE_DEPTH));
+    for (const Message &m : collect_for(c, sub, QUIET_MS))
+        got.push_back(m);
+    bool in_order = got.size() == static_cast<size_t>(QUEUE_DEPTH);
+    for (size_t i = 0; in_order && i < got.size(); ++i)
+        in_order = got[i].topic == "plant/line1/cmd" && got[i].payload == "m" + std::to_string(i + 1);
+    CHECK(in_order, "the program reads m1 to m16 whole, in order, and nothing more");
+    release(c);
+}
+
 enum class LongTopic
 {
     FitsTheBuffer,
@@ -693,6 +736,7 @@ int main()
             only_matching_subscriptions_receive();
             over_long_message_is_refused_never_cut();
             every_over_long_message_of_a_hold_is_reported_once();
+            overflow_keeps_a_pending_too_long();
             over_long_topic_is_refused_never_dropped_silently(LongTopic::FitsTheBuffer);
             over_long_topic_is_refused_never_dropped_silently(LongTopic::OverTheBuffer);
             full_queue_refuses_and_counts(0);
