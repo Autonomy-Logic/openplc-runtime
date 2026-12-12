@@ -11,6 +11,16 @@ on:
         required: false
         default: '4.0'
 
+# The MSYS2 the installer bundles is pinned: this msys2-base release plus the package files of
+# windows/msys2-packages.lock. Change the release, its sha256, the lock and BUNDLED_PYTHON together.
+env:
+  MSYS2_BASE_RELEASE: "2026-11-20"
+  MSYS2_BASE_FILE: msys2-base-x86_64-20261120.sfx.exe
+  MSYS2_BASE_SHA256: 4f6dadfdb2c9be5fc1938e30b635cb72bb4344c35e8b6fd225bc3250fcab5897
+  BUNDLED_PYTHON: "3.14"
+  MSYSTEM: MSYS
+  CHERE_INVOKING: "1"
+
 jobs:
   build-windows-installer:
     # Skip pre-release tags (those containing a hyphen, e.g. v4.1.0-rc.1)
@@ -23,68 +33,87 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup MSYS2
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MSYS
-          update: true
-          install: >-
-            base-devel
-            gcc
-            make
-            cmake
-            pkg-config
-            python
-            python-pip
-            python-setuptools
-            git
-            sqlite3
-
-      - name: Cache MSYS2 packages
-        uses: actions/cache@v4
-        with:
-          path: D:\a\_temp\msys64\var\cache\pacman\pkg
-          key: msys2-packages-${{ runner.os }}-${{ hashFiles('.github/workflows/windows-installer.yml') }}
-          restore-keys: |
-            msys2-packages-${{ runner.os }}-
-
-      - name: Install OpenPLC Runtime using install.sh
-        shell: msys2 {0}
+      - name: Setup the pinned MSYS2 base
+        shell: pwsh
         run: |
-          echo "=========================================="
-          echo "Installing OpenPLC Runtime via install.sh"
-          echo "=========================================="
+          $ProgressPreference = "SilentlyContinue"
+          $url = "https://github.com/msys2/msys2-installer/releases/download/$env:MSYS2_BASE_RELEASE/$env:MSYS2_BASE_FILE"
+          $file = Join-Path $env:RUNNER_TEMP $env:MSYS2_BASE_FILE
+          Invoke-WebRequest -Uri $url -OutFile $file
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:MSYS2_BASE_SHA256) {
+            Write-Host "::error::$env:MSYS2_BASE_FILE has sha256 $hash, expected $env:MSYS2_BASE_SHA256"
+            exit 1
+          }
+          & $file -y "-o$env:RUNNER_TEMP\" | Out-Null
+          $root = Join-Path $env:RUNNER_TEMP "msys64"
+          if (-not (Test-Path "$root\usr\bin\bash.exe")) {
+            Write-Host "::error::the MSYS2 base did not extract to $root"
+            exit 1
+          }
+          "MSYS2_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & "$root\usr\bin\bash.exe" -lc "true"
 
-          # --native explicitly, even though install.sh forces it on MSYS2 anyway.
-          # The Windows installer ships a built runtime inside an MSYS2 tree;
-          # the default path installs Docker and compiles nothing, which would
-          # produce a payload with no runtime in it. Relying on the script's own
-          # platform detection means a change to that detection silently breaks
-          # this build, so the intent is stated here where it is needed.
-          ./install.sh --native
+      - name: Install the pinned MSYS2 packages
+        shell: pwsh
+        run: |
+          & "$env:MSYS2_ROOT\usr\bin\bash.exe" -leo pipefail -c "./windows/install-msys2-packages.sh"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          echo "Installation complete!"
+      - name: Verify the bundled Python version
+        shell: pwsh
+        run: |
+          $found = & "$env:MSYS2_ROOT\usr\bin\bash.exe" -lc "python3 --version"
+          if ($found -notlike "Python $env:BUNDLED_PYTHON.*") {
+            Write-Host "::error::the pinned MSYS2 has $found, this build expects Python $env:BUNDLED_PYTHON"
+            exit 1
+          }
+          Write-Host $found
+
+      # --native explicitly, even though install.sh forces it on MSYS2 anyway.
+      # The Windows installer ships a built runtime inside an MSYS2 tree;
+      # the default path installs Docker and compiles nothing, which would
+      # produce a payload with no runtime in it. Relying on the script's own
+      # platform detection means a change to that detection silently breaks
+      # this build, so the intent is stated here where it is needed.
+      # install.sh upgrades MSYS2 when a package it asks for is missing: the
+      # package set must be the same after it as before.
+      - name: Install OpenPLC Runtime using install.sh
+        shell: pwsh
+        run: |
+          $before = & "$env:MSYS2_ROOT\usr\bin\bash.exe" -lc "pacman -Q"
+          & "$env:MSYS2_ROOT\usr\bin\bash.exe" -leo pipefail -c "./install.sh --native"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $after = & "$env:MSYS2_ROOT\usr\bin\bash.exe" -lc "pacman -Q"
+          $changed = Compare-Object $before $after
+          if (-not $before -or $changed) {
+            $changed | ForEach-Object { Write-Host "$($_.SideIndicator) $($_.InputObject)" }
+            Write-Host "::error::install.sh changed the pinned MSYS2 packages -- add what it needs to windows/msys2-packages.lock"
+            exit 1
+          }
+          Write-Host "MSYS2 packages unchanged by install.sh ($($before.Count))"
 
       # The payload is assembled by copying whatever is on disk, with no idea
       # what produced it. This is the check that a native build actually
       # happened: venvs/runtime is created only by install.sh's source path,
       # never by the container one.
       - name: Verify the native install produced its artifacts
-        shell: msys2 {0}
+        shell: pwsh
         run: |
-          missing=0
-          for path in venvs/runtime webserver/app.py; do
-            if [ ! -e "$path" ]; then
-              echo "::error::$path is missing -- install.sh did not complete a native install"
-              missing=1
-            fi
-          done
-          if [ ! -x venvs/runtime/bin/python3 ] && [ ! -x venvs/runtime/Scripts/python.exe ]; then
-            echo "::error::the runtime virtualenv has no interpreter"
-            missing=1
-          fi
-          [ "$missing" -eq 0 ] || exit 1
-          echo "Native install verified."
+          $missing = $false
+          foreach ($path in @("venvs\runtime", "webserver\app.py", "build\plc_main.exe")) {
+            if (-not (Test-Path $path)) {
+              Write-Host "::error::$path is missing -- install.sh did not complete a native install"
+              $missing = $true
+            }
+          }
+          $interpreters = @("venvs\runtime\bin\python3.exe", "venvs\runtime\bin\python3", "venvs\runtime\Scripts\python.exe")
+          if (-not ($interpreters | Where-Object { Test-Path $_ })) {
+            Write-Host "::error::the runtime virtualenv has no interpreter"
+            $missing = $true
+          }
+          if ($missing) { exit 1 }
+          Write-Host "Native install verified."
 
       - name: Prepare installer payload
         shell: pwsh
@@ -97,13 +126,11 @@ jobs:
 
           # Copy MSYS2 installation
           Write-Host "Copying MSYS2 installation (this may take a while)..."
-          $msys2Path = "D:\a\_temp\msys64"
-          if (Test-Path $msys2Path) {
-            Copy-Item -Path "$msys2Path\*" -Destination "windows\payload\msys64" -Recurse -Force
-          } else {
-            Write-Host "MSYS2 path not found at $msys2Path, trying C:\msys64..."
-            Copy-Item -Path "C:\msys64\*" -Destination "windows\payload\msys64" -Recurse -Force
+          if (-not (Test-Path "$env:MSYS2_ROOT\usr\bin\bash.exe")) {
+            Write-Host "::error::the pinned MSYS2 is not at $env:MSYS2_ROOT"
+            exit 1
           }
+          Copy-Item -Path "$env:MSYS2_ROOT\*" -Destination "windows\payload\msys64" -Recurse -Force
 
           # Copy OpenPLC Runtime (excluding unnecessary files)
           Write-Host "Copying OpenPLC Runtime..."

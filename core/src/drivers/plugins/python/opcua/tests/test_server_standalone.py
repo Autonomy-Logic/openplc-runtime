@@ -138,10 +138,10 @@ class TestOpcuaServer:
                 # Update counter
                 counter_node = self.test_nodes["counter"]
                 data_value = ua.DataValue(
-                    Value=ua.Variant(self.counter, ua.VariantType.Int32),
-                    StatusCode_=ua.StatusCode(ua.StatusCodes.Good),
-                    SourceTimestamp=now,
-                    ServerTimestamp=now
+                    ua.Variant(self.counter, ua.VariantType.Int32),
+                    ua.StatusCode(ua.StatusCodes.Good),
+                    now,
+                    now,
                 )
                 await self.server.write_attribute_value(
                     counter_node.nodeid,
@@ -152,10 +152,10 @@ class TestOpcuaServer:
                 temp = 25.0 + 5.0 * math.sin(self.counter / 10.0) + random.uniform(-0.5, 0.5)
                 temp_node = self.test_nodes["temperature"]
                 data_value = ua.DataValue(
-                    Value=ua.Variant(round(temp, 2), ua.VariantType.Float),
-                    StatusCode_=ua.StatusCode(ua.StatusCodes.Good),
-                    SourceTimestamp=now,
-                    ServerTimestamp=now
+                    ua.Variant(round(temp, 2), ua.VariantType.Float),
+                    ua.StatusCode(ua.StatusCodes.Good),
+                    now,
+                    now,
                 )
                 await self.server.write_attribute_value(
                     temp_node.nodeid,
@@ -166,10 +166,10 @@ class TestOpcuaServer:
                 pressure = 101.325 + 0.5 * math.sin(self.counter / 50.0)
                 pressure_node = self.test_nodes["pressure"]
                 data_value = ua.DataValue(
-                    Value=ua.Variant(round(pressure, 3), ua.VariantType.Float),
-                    StatusCode_=ua.StatusCode(ua.StatusCodes.Good),
-                    SourceTimestamp=now,
-                    ServerTimestamp=now
+                    ua.Variant(round(pressure, 3), ua.VariantType.Float),
+                    ua.StatusCode(ua.StatusCodes.Good),
+                    now,
+                    now,
                 )
                 await self.server.write_attribute_value(
                     pressure_node.nodeid,
@@ -180,10 +180,10 @@ class TestOpcuaServer:
                 motor_running = (self.counter // 10) % 2 == 1
                 motor_node = self.test_nodes["motor_running"]
                 data_value = ua.DataValue(
-                    Value=ua.Variant(motor_running, ua.VariantType.Boolean),
-                    StatusCode_=ua.StatusCode(ua.StatusCodes.Good),
-                    SourceTimestamp=now,
-                    ServerTimestamp=now
+                    ua.Variant(motor_running, ua.VariantType.Boolean),
+                    ua.StatusCode(ua.StatusCodes.Good),
+                    now,
+                    now,
                 )
                 await self.server.write_attribute_value(
                     motor_node.nodeid,
@@ -195,10 +195,10 @@ class TestOpcuaServer:
                     status = f"Running - Cycle {self.counter}"
                     status_node = self.test_nodes["status_message"]
                     data_value = ua.DataValue(
-                        Value=ua.Variant(status, ua.VariantType.String),
-                        StatusCode_=ua.StatusCode(ua.StatusCodes.Good),
-                        SourceTimestamp=now,
-                        ServerTimestamp=now
+                        ua.Variant(status, ua.VariantType.String),
+                        ua.StatusCode(ua.StatusCodes.Good),
+                        now,
+                        now,
                     )
                     await self.server.write_attribute_value(
                         status_node.nodeid,
@@ -214,10 +214,10 @@ class TestOpcuaServer:
                 ]
                 array_node = self.test_nodes["sensor_array"]
                 data_value = ua.DataValue(
-                    Value=ua.Variant(array_values, ua.VariantType.Float),
-                    StatusCode_=ua.StatusCode(ua.StatusCodes.Good),
-                    SourceTimestamp=now,
-                    ServerTimestamp=now
+                    ua.Variant(array_values, ua.VariantType.Float),
+                    ua.StatusCode(ua.StatusCodes.Good),
+                    now,
+                    now,
                 )
                 await self.server.write_attribute_value(
                     array_node.nodeid,

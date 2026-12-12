@@ -73,21 +73,21 @@ def _callback(args, node, arr=0, elem=0):
 class TestReadCallbackStatus:
     def test_a_leaf_that_does_not_read_is_bad(self):
         dv = _callback(UnreadableArgs(), _node())(None, None)
-        assert dv.StatusCode_.value == ua.StatusCodes.BadNoDataAvailable
+        assert dv.StatusCode.value == ua.StatusCodes.BadNoDataAvailable
 
     def test_a_leaf_that_reads_is_good(self):
         dv = _callback(ReadableArgs(), _node())(None, None)
-        assert dv.StatusCode_.value == ua.StatusCodes.Good
+        assert dv.StatusCode.value == ua.StatusCodes.Good
         assert dv.Value.Value == 7
 
     def test_a_string_that_does_not_read_is_bad_not_empty_and_good(self):
         # The exact shape of the original bug: '' stamped Good.
         dv = _callback(UnreadableArgs(), _node("STRING"))(None, None)
-        assert dv.StatusCode_.value == ua.StatusCodes.BadNoDataAvailable
+        assert dv.StatusCode.value == ua.StatusCodes.BadNoDataAvailable
 
     def test_an_array_with_an_unreadable_element_is_bad(self):
         dv = _callback(ReadableArgs(good_elems=(0,)), _node(array_length=3))(None, None)
-        assert dv.StatusCode_.value == ua.StatusCodes.BadNoDataAvailable
+        assert dv.StatusCode.value == ua.StatusCodes.BadNoDataAvailable
 
 
 class TestSubscriptionPushStatus:
