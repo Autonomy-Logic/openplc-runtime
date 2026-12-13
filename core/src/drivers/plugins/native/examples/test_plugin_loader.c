@@ -7,7 +7,6 @@
 #include <dlfcn.h>
 #include <pthread.h>
 
-// The runtime args the driver passes to init(). plugin_types.h needs no Python headers.
 #include "plugin_types.h"
 
 // Function pointer types, as in plugin_driver.h
@@ -74,7 +73,6 @@ int main() {
     printf("Plugin initialized successfully!\n");
 
     // Test other functions if they exist
-    // Called the way plugin_driver.c calls it: through an int-returning pointer, 0 means started
     plugin_start_loop_func_t start_func = (plugin_start_loop_func_t)dlsym(handle, "start_loop");
     if (start_func) {
         printf("Found 'start_loop' function, calling it...\n");
