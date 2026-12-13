@@ -9,10 +9,10 @@
  * to ensure all log messages are visible in the OpenPLC Editor.
  */
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <pthread.h>
 
 /* Include the plugin logger */
 #include "../plugin_logger.h"
@@ -28,7 +28,7 @@ static plugin_logger_t g_logger;
 
 /* Global variable to track plugin state */
 static int plugin_initialized = 0;
-static int plugin_running = 0;
+static int plugin_running     = 0;
 
 /* Plugin-owned copy of the runtime args. The pointer passed to init() is
  * freed as soon as init() returns, so it must not be kept. */
