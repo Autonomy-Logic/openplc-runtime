@@ -293,9 +293,9 @@ static void link_down(bool stop_bus)
 static void drop_relay_priority(void)
 {
 #ifdef __QNXNTO__
-    struct sched_param sp = { .sched_priority = 10 };
+    struct sched_param sp = {.sched_priority = 10};
 #else
-    struct sched_param sp = { .sched_priority = sched_get_priority_min(SCHED_OTHER) };
+    struct sched_param sp = {.sched_priority = sched_get_priority_min(SCHED_OTHER)};
 #endif
     int rc = pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
     if (rc != 0)
