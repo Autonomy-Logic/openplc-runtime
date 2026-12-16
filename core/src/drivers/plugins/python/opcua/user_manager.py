@@ -10,6 +10,7 @@ Includes brute-force protection with rate limiting.
 """
 
 import base64
+import contextvars
 import hashlib
 import os
 import sys
@@ -17,8 +18,31 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+from asyncua import ua
 from asyncua.crypto.permission_rules import User
 from asyncua.server.user_managers import UserManager, UserRole
+
+# Security mode of the channel the current session activates on. asyncua does
+# not pass the channel to get_user, so server.py records it here at channel
+# creation; a certificate grants a role only on a signed channel (see get_user).
+_channel_security_mode: contextvars.ContextVar[Optional["ua.MessageSecurityMode"]] = (
+    contextvars.ContextVar("opcua_channel_security_mode", default=None)
+)
+
+_SIGNED_MODES = (ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt)
+
+
+def set_channel_security_mode(mode: Optional["ua.MessageSecurityMode"]) -> None:
+    """Record the security mode of the channel the current task is serving."""
+    _channel_security_mode.set(mode)
+
+
+def channel_is_signed() -> bool:
+    """True only when the current channel is signed or signed-and-encrypted.
+
+    Fail-closed: an unknown mode (never recorded) counts as not signed.
+    """
+    return _channel_security_mode.get() in _SIGNED_MODES
 
 # Import bcrypt with fallback to PBKDF2 (Python stdlib)
 try:
@@ -443,7 +467,18 @@ class OpenPLCUserManager(UserManager):
             user, openplc_role = self._authenticate_password(username, password)
 
         elif auth_method == "Certificate" and certificate:
-            user, openplc_role = self._authenticate_certificate(certificate)
+            # Certificate identity is proof of possession only on a signed
+            # channel; on a None channel the presented certificate is
+            # unauthenticated, so refuse it.
+            if not channel_is_signed():
+                log_warn(
+                    "Certificate sign-in refused: the secure channel is not signed "
+                    "(security mode None). A client certificate is accepted as a user "
+                    "identity only on a Sign or SignAndEncrypt channel."
+                )
+                user, openplc_role = None, None
+            else:
+                user, openplc_role = self._authenticate_certificate(certificate)
 
         elif auth_method == "Anonymous":
             user, openplc_role = self._authenticate_anonymous(profile)
