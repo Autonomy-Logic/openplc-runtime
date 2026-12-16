@@ -113,11 +113,9 @@ for pair in "${PAIRS[@]}"; do
     objs=()
     # shellcheck disable=SC2206
     san_flags=($SAN)
-    # The vendored Snap7 code reads multi-byte wire fields through unaligned pointer casts
-    # (e.g. (longword*)(&Area) in ReadArea), a pre-existing property of the third-party sources
-    # applied as received and unrelated to the 4 hunks. Leaving the UBSan alignment check on them
-    # would abort every normal read before the overflow under test is reached, hiding the symptom
-    # the scenarios must reproduce. It stays on for the test sources.
+    # The UBSan alignment check is off for the Snap7 sources (core/, sys/, lib/) and
+    # s7comm_plugin.cpp, which load wire data through unaligned pointer casts (ReadArea,
+    # write_int_to_openplc_journal). The C and test sources build with the full sanitizer flags.
     vendor_san=("${san_flags[@]}" -fno-sanitize=alignment)
     for src in "${SNAP7_CPP[@]}"; do
         obj="$objdir/$(basename "${src%.cpp}").o"
@@ -131,7 +129,7 @@ for pair in "${PAIRS[@]}"; do
     if [ "$ok" -eq 1 ]; then
         for src in "${VENDOR_C[@]}"; do
             obj="$objdir/$(basename "${src%.c}").o"
-            if ! "$cc" -std=gnu11 -g -O1 -fPIC -DOS_UNIX "${vendor_warn[@]}" "${vendor_san[@]}" \
+            if ! "$cc" -std=gnu11 -g -O1 -fPIC -DOS_UNIX "${vendor_warn[@]}" "${san_flags[@]}" \
                 "${INCLUDES[@]}" -c "$src" -o "$obj"; then
                 ok=0
                 break
