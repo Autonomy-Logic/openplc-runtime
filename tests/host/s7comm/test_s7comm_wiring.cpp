@@ -65,27 +65,6 @@ static plugin_runtime_args_t make_args()
     return a;
 }
 
-static std::string write_config(uint16_t port)
-{
-    char tmpl[] = "/tmp/s7comm_wire_XXXXXX";
-    int  fd     = mkstemp(tmpl);
-    if (fd < 0)
-        return std::string();
-    std::string json = "{\n"
-                       "  \"server\": { \"enabled\": true, \"bind_address\": \"127.0.0.1\", "
-                       "\"port\": " +
-                       std::to_string(port) +
-                       ", \"pdu_size\": 480 },\n"
-                       "  \"data_blocks\": [ { \"db_number\": 1, \"size_bytes\": 256, "
-                       "\"mapping\": { \"type\": \"int_memory\", \"start_buffer\": 0 } } ]\n"
-                       "}\n";
-    ssize_t w = write(fd, json.data(), json.size());
-    close(fd);
-    if (w != static_cast<ssize_t>(json.size()))
-        return std::string();
-    return std::string(tmpl);
-}
-
 int main(int argc, char **argv)
 {
     if (argc < 2)
@@ -113,7 +92,7 @@ int main(int argc, char **argv)
     }
 
     uint16_t    port = s7wire::pick_port();
-    std::string cfg  = write_config(port);
+    std::string cfg  = s7wire::write_plugin_config(port, "s7comm_wire");
     CHECK(!cfg.empty(), "wrote the plugin config");
 
     plugin_runtime_args_t a = make_args();

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 
-// Raw S7comm (TPKT / COTP / S7) client helpers over a plain TCP socket, shared by
-// test_s7comm_server.cpp and test_s7comm_wiring.cpp. The abuse requests of the scenarios
-// are hand-built here so the exact bytes reach the vendored Snap7 server, which is why the
-// Snap7 client (Cli_*) is not used for them. Functions have internal linkage so the header
-// can be included by more than one test translation unit.
+// Raw S7comm (TPKT / COTP / S7) client helpers over a plain TCP socket and the plugin JSON
+// config writer, shared by test_s7comm_server.cpp and test_s7comm_wiring.cpp. The abuse requests
+// of the scenarios are hand-built here so the exact bytes reach the vendored Snap7 server, which
+// is why the Snap7 client (Cli_*) is not used for them. Functions have internal linkage so the
+// header can be included by more than one test translation unit.
 
 #ifndef S7_WIRE_H
 #define S7_WIRE_H
@@ -17,8 +17,10 @@
 #include <unistd.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <string>
 
 namespace s7wire
 {
@@ -43,6 +45,29 @@ static uint16_t pick_port()
     }
     close(fd);
     return port;
+}
+
+/** Write a plugin JSON config (server enabled on 127.0.0.1:port, PDU 480, DB1 of 256 bytes mapped
+ *  to int_memory from 0) to /tmp/<prefix>_XXXXXX; returns its path, or an empty string on failure. */
+static std::string write_plugin_config(uint16_t port, const char *prefix)
+{
+    std::string path = std::string("/tmp/") + prefix + "_XXXXXX";
+    int         fd   = mkstemp(&path[0]);
+    if (fd < 0)
+        return std::string();
+    std::string json = "{\n"
+                       "  \"server\": { \"enabled\": true, \"bind_address\": \"127.0.0.1\", "
+                       "\"port\": " +
+                       std::to_string(port) +
+                       ", \"pdu_size\": 480 },\n"
+                       "  \"data_blocks\": [ { \"db_number\": 1, \"size_bytes\": 256, "
+                       "\"mapping\": { \"type\": \"int_memory\", \"start_buffer\": 0 } } ]\n"
+                       "}\n";
+    ssize_t w = write(fd, json.data(), json.size());
+    close(fd);
+    if (w != static_cast<ssize_t>(json.size()))
+        return std::string();
+    return path;
 }
 
 /** Connect to 127.0.0.1:port, retrying while the server's listener comes up; -1 on failure. */

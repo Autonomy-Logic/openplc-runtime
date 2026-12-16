@@ -6,18 +6,20 @@
 // not hide the others:
 //   as-01  ReadVar item larger than the negotiated PDU (M1), plugin-started server, PDU 480.
 //   as-02  ReadVar whose reply with item headers exceeds the PDU (M2), Snap7 server API, PDU 4096.
-//   as-03  COTP connection and disconnect requests with an oversized declared length (M3).
+//   as-03-cr  COTP connection request with an oversized declared length (M3), plugin server.
+//   as-03-dr  COTP disconnect request with an oversized declared length (M3), plugin server.
 //   ac3    a normal read and write still work through the plugin (guards unchanged behaviour).
 // Built and run by tests/host/s7comm/run.sh under ASan/UBSan.
-
-#include "s7_wire.h"
 
 #include "snap7_libmain.h"
 #include "s7_server.h"
 #include "s7_types.h"
 
+#include "s7_wire.h"
+
 #include "plugin_types.h"
 
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -93,32 +95,10 @@ static plugin_runtime_args_t make_args()
     return a;
 }
 
-/** Write a plugin JSON config mapping DB1 (256 bytes) to int_memory and return its path. */
-static std::string write_plugin_config(uint16_t port)
-{
-    char tmpl[] = "/tmp/s7comm_cfg_XXXXXX";
-    int  fd     = mkstemp(tmpl);
-    if (fd < 0)
-        return std::string();
-    std::string json = "{\n"
-                       "  \"server\": { \"enabled\": true, \"bind_address\": \"127.0.0.1\", "
-                       "\"port\": " +
-                       std::to_string(port) +
-                       ", \"pdu_size\": 480 },\n"
-                       "  \"data_blocks\": [ { \"db_number\": 1, \"size_bytes\": 256, "
-                       "\"mapping\": { \"type\": \"int_memory\", \"start_buffer\": 0 } } ]\n"
-                       "}\n";
-    ssize_t w = write(fd, json.data(), json.size());
-    close(fd);
-    if (w != static_cast<ssize_t>(json.size()))
-        return std::string();
-    return std::string(tmpl);
-}
-
 /** Start the plugin server on the chosen port; returns false if init/start fails. */
 static bool start_plugin(uint16_t port, std::string &cfg_path)
 {
-    cfg_path = write_plugin_config(port);
+    cfg_path = s7wire::write_plugin_config(port, "s7comm_cfg");
     if (cfg_path.empty())
         return false;
     plugin_runtime_args_t a = make_args();
@@ -298,22 +278,48 @@ static int g_db_fill_cb(void *usr, int Sender, int Operation, PS7Tag PTag, void 
     return 0;
 }
 
-/** Drive one AS-03 row: send the 7 oversized COTP bytes, require no reply and a close within the
- *  socket's 2 s timeout, then prove a fresh connection still negotiates a PDU. */
-static void run_as03_row(uint16_t port, const uint8_t bytes[7], const char *label)
+/** Classify the first recv after an AS-03 request: nullptr when the server sent no bytes and closed
+ *  the connection (orderly close or reset), otherwise the failure the outcome shows. */
+static const char *as03_close_failure(ssize_t n, int err)
 {
-    int fd = s7wire::connect_retry(port);
-    char what[96];
+    if (n > 0)
+        return "server sent bytes";
+    if (n == 0 || err == ECONNRESET)
+        return nullptr;
+    if (err == EAGAIN || err == EWOULDBLOCK)
+        return "connection still open after 2 s";
+    return "receive error";
+}
+
+/** AS-03 row on its own plugin server: send the 7 oversized COTP bytes, require no reply and a close
+ *  within the socket's 2 s receive timeout, then prove a fresh connection still negotiates a PDU. */
+static void run_as03(const uint8_t bytes[7], const char *label)
+{
+    uint16_t    port = s7wire::pick_port();
+    std::string cfg;
+    if (!start_plugin(port, cfg))
+    {
+        std::printf("  FAIL  AS-03 %s could not start the plugin server\n", label);
+        g_failures++;
+        return;
+    }
+
+    int  fd = s7wire::connect_retry(port);
+    char what[128];
     std::snprintf(what, sizeof what, "AS-03 %s connects", label);
     CHECK(fd >= 0, what);
     if (fd >= 0)
     {
         s7wire::send_all(fd, bytes, 7);
-        uint8_t buf[256];
-        ssize_t n = recv(fd, buf, sizeof buf, 0);
-        std::snprintf(what, sizeof what, "AS-03 %s gets no server bytes and the connection closes",
-                      label);
-        CHECK(n <= 0, what);
+        uint8_t     buf[256];
+        ssize_t     n       = recv(fd, buf, sizeof buf, 0);
+        const char *failure = as03_close_failure(n, errno);
+        if (failure == nullptr)
+            std::snprintf(what, sizeof what,
+                          "AS-03 %s gets no server bytes and the connection closes", label);
+        else
+            std::snprintf(what, sizeof what, "AS-03 %s: %s", label, failure);
+        CHECK(failure == nullptr, what);
         close(fd);
     }
 
@@ -323,22 +329,7 @@ static void run_as03_row(uint16_t port, const uint8_t bytes[7], const char *labe
     CHECK(fd2 >= 0 && s7wire::cotp_connect(fd2) && s7wire::s7_negotiate(fd2, 480) > 0, what);
     if (fd2 >= 0)
         close(fd2);
-}
 
-static void run_as03()
-{
-    uint16_t    port = s7wire::pick_port();
-    std::string cfg;
-    if (!start_plugin(port, cfg))
-    {
-        std::printf("  FAIL  AS-03 could not start the plugin server\n");
-        g_failures++;
-        return;
-    }
-    const uint8_t conn_req[7] = {0x03, 0x00, 0xff, 0xff, 0x11, 0xe0, 0x00};
-    const uint8_t disc_req[7] = {0x03, 0x00, 0xff, 0xff, 0x11, 0x80, 0x00};
-    run_as03_row(port, conn_req, "connection request");
-    run_as03_row(port, disc_req, "disconnect request");
     stop_plugin(cfg);
 }
 
@@ -400,16 +391,20 @@ int main(int argc, char **argv)
 {
     if (argc < 2)
     {
-        std::fprintf(stderr, "usage: %s <as-01|as-02|as-03|ac3>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <as-01|as-02|as-03-cr|as-03-dr|ac3>\n", argv[0]);
         return 2;
     }
-    const std::string sel = argv[1];
+    const std::string sel        = argv[1];
+    const uint8_t     conn_req[7] = {0x03, 0x00, 0xff, 0xff, 0x11, 0xe0, 0x00};
+    const uint8_t     disc_req[7] = {0x03, 0x00, 0xff, 0xff, 0x11, 0x80, 0x00};
     if (sel == "as-01")
         run_as01();
     else if (sel == "as-02")
         run_as02();
-    else if (sel == "as-03")
-        run_as03();
+    else if (sel == "as-03-cr")
+        run_as03(conn_req, "connection request");
+    else if (sel == "as-03-dr")
+        run_as03(disc_req, "disconnect request");
     else if (sel == "ac3")
         run_ac3();
     else

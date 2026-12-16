@@ -156,7 +156,7 @@ for pair in "${PAIRS[@]}"; do
         continue
     fi
 
-    for scenario in as-01 as-02 as-03 ac3; do
+    for scenario in as-01 as-02 as-03-cr as-03-dr ac3; do
         echo "  --- test_s7comm_server $scenario"
         if ! "$objdir/test_s7comm_server" "$scenario"; then
             fail "test_s7comm_server $scenario with $cc"
