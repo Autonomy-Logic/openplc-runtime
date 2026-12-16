@@ -365,19 +365,12 @@ def test_an_archive_at_the_limit_is_still_accepted(client, admin_token):
 
 
 def test_the_whole_request_is_bounded_at_the_http_layer(client, admin_token, monkeypatch):
-    # A backstop under the per-part checks: those run only after Werkzeug has
-    # parsed and spooled the body, so the body itself is capped first. The cap
-    # must live on the served app and be enforced through a real request, not
-    # read off the unserved webserver.app.app. Lower the upload cap so the test
-    # need not send a snapshot-sized body.
     import io
 
     from flask import request
 
     from webserver import restapi
 
-    # The real upload callback is wired only in run_https, not in the test
-    # harness; register a minimal one that reads the body so the cap is enforced.
     def _reader(command, data):
         _ = request.files
         return {"ok": True}

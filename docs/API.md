@@ -132,6 +132,7 @@ Content-Type: application/json
 **Status Codes:**
 - `200 OK` - Login successful
 - `401 Unauthorized` - Invalid credentials
+- `413 Content Too Large` - Request body larger than 1 MiB
 - `429 Too Many Requests` - Sign-in throttled; retry after `Retry-After` seconds
 - `500 Internal Server Error` - Database error
 
@@ -329,6 +330,7 @@ file: <ZIP file>
 **Error Conditions:**
 - No file in request
 - File too large (>128 MB per file, >512 MB total)
+- Request body larger than 236 MiB: refused with `413` and `{"error": "Request body is too large"}`
 - ZIP validation failed (path traversal, compression ratio, compression method other than stored or deflate, disallowed extensions)
 - Another compilation in progress
 - File system error
@@ -518,6 +520,7 @@ The `/api/discovery/ethercat/*` endpoints are listed in [ETHERCAT.md](ETHERCAT.m
 - `400 Bad Request` - Invalid request parameters
 - `401 Unauthorized` - Authentication required or invalid token
 - `409 Conflict` - Resource conflict (e.g., username already exists)
+- `413 Content Too Large` - Request body larger than the limit: 1 MiB on every route, 236 MiB on `POST /api/upload-file`. A chunked body with no `Content-Length` is cut at the limit instead and then fails as malformed.
 - `500 Internal Server Error` - Server error
 
 ### Error Response Format

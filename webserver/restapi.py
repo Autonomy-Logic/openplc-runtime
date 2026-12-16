@@ -7,7 +7,7 @@ import os
 import threading
 from typing import Callable, ClassVar, Final, Optional
 
-from flask import Blueprint, Flask, current_app, jsonify, request
+from flask import Blueprint, Flask, Response, current_app, jsonify, request
 from flask_jwt_extended import (
     JWTManager,
     create_access_token,
@@ -19,7 +19,7 @@ from flask_jwt_extended import (
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import webserver.config
@@ -63,6 +63,13 @@ UPLOAD_MAX_CONTENT_LENGTH: Final[int] = (
     MAX_FILE_SIZE + project_snapshot.MAX_SNAPSHOT_BYTES + (8 * 1024 * 1024)
 )
 app_restapi.config["MAX_CONTENT_LENGTH"] = GENERAL_MAX_CONTENT_LENGTH
+
+
+@app_restapi.errorhandler(RequestEntityTooLarge)
+def _body_too_large(_error: RequestEntityTooLarge) -> tuple[Response, int]:
+    """Answer an over-limit request body as JSON, like every other refusal."""
+    return jsonify({"error": "Request body is too large"}), 413
+
 
 restapi_bp = Blueprint("restapi_blueprint", __name__)
 _handler_callback_get: Optional[Callable[[str, dict], dict]] = None
@@ -1304,6 +1311,8 @@ def restapi_plc_post(command):
                 - SUCCESS
                 - FAILED
               description: Current compilation status
+      413:
+        description: Body larger than the limit (236 MiB for upload-file, 1 MiB otherwise)
       500:
         description: No handler registered or execution error
     """
@@ -1313,8 +1322,6 @@ def restapi_plc_post(command):
     if _handler_callback_post is None:
         return jsonify({"error": "No handler registered"}), 500
 
-    # Raise the body cap for the program upload alone, after the auth and role
-    # checks above, so the small default still guards every other command.
     if command == "upload-file":
         request.max_content_length = UPLOAD_MAX_CONTENT_LENGTH
 
@@ -1323,8 +1330,6 @@ def restapi_plc_post(command):
         result = _handler_callback_post(command, data)
         return jsonify(result), 200
     except HTTPException:
-        # An over-limit body raises 413 here; let it through instead of masking
-        # it as a 500.
         raise
     except Exception as e:
         # logger.error("Error in restapi_plc_post: %s", e)
