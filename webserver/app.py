@@ -65,12 +65,6 @@ logger, _ = get_logger("logger", use_buffer=True)
 app = flask.Flask(__name__)
 app.secret_key = str(os.urandom(16))
 
-# HTTP body cap applied before Werkzeug spools the request to disk, so
-# per-route checks never run on bytes that were already stored. Sized for
-# a program zip plus a project snapshot plus multipart framing.
-app.config["MAX_CONTENT_LENGTH"] = (
-    MAX_FILE_SIZE + project_snapshot.MAX_SNAPSHOT_BYTES + (8 * 1024 * 1024)
-)
 login_manager = flask_login.LoginManager()
 login_manager.init_app(app)
 

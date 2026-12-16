@@ -364,14 +364,36 @@ def test_an_archive_at_the_limit_is_still_accepted(client, admin_token):
     assert len(project_snapshot.read_blob()) == project_snapshot.MAX_SNAPSHOT_BYTES
 
 
-def test_the_whole_request_is_bounded_at_the_http_layer(client):
+def test_the_whole_request_is_bounded_at_the_http_layer(client, admin_token, monkeypatch):
     # A backstop under the per-part checks: those run only after Werkzeug has
-    # parsed and spooled the body, so the body itself is capped first.
-    from webserver import app as app_module
+    # parsed and spooled the body, so the body itself is capped first. The cap
+    # must live on the served app and be enforced through a real request, not
+    # read off the unserved webserver.app.app. Lower the upload cap so the test
+    # need not send a snapshot-sized body.
+    import io
 
-    limit = app_module.app.config["MAX_CONTENT_LENGTH"]
-    assert limit is not None
-    assert limit > project_snapshot.MAX_SNAPSHOT_BYTES
+    from flask import request
+
+    from webserver import restapi
+
+    # The real upload callback is wired only in run_https, not in the test
+    # harness; register a minimal one that reads the body so the cap is enforced.
+    def _reader(command, data):
+        _ = request.files
+        return {"ok": True}
+
+    monkeypatch.setattr(restapi, "_handler_callback_post", _reader)
+    monkeypatch.setattr(restapi, "UPLOAD_MAX_CONTENT_LENGTH", 256 * 1024)
+
+    payload = {"file": (io.BytesIO(b"z" * (256 * 1024 + 1)), "program.zip")}
+    resp = client.post(
+        "/api/upload-file",
+        data=payload,
+        headers={"Authorization": f"Bearer {admin_token}"},
+        content_type="multipart/form-data",
+    )
+
+    assert resp.status_code == 413
 
 
 # --- an interrupted promote is diagnosable -------------------------------
