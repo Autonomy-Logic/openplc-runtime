@@ -26,6 +26,7 @@ import pytest
 from asyncua import Client, ua
 from asyncua.crypto import security_policies as sp
 from asyncua.crypto import uacrypto
+from asyncua.ua.uaerrors import BadUserAccessDenied
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives import serialization
@@ -183,6 +184,80 @@ def test_certificate_identity_accepted_on_signed_channel(cert_manager, mode):
 
 
 # ---------------------------------------------------------------------------
+# Channel-mode recording guard: the wrap must fail loud, not silently, if the
+# asyncua internals it depends on change
+# ---------------------------------------------------------------------------
+
+
+def test_record_channel_mode_returns_false_for_incomplete_factory():
+    class _NoMode:
+        def create(self, peer):
+            return peer
+
+    factory = _NoMode()
+    assert srv._record_channel_mode_on_create(factory) is False
+    assert "create" not in factory.__dict__
+
+
+def test_record_channel_mode_wraps_valid_factory():
+    class _Factory:
+        mode = ua.MessageSecurityMode.SignAndEncrypt
+
+        def create(self, peer):
+            return ("orig", peer)
+
+    factory = _Factory()
+    set_channel_security_mode(None)
+    assert srv._record_channel_mode_on_create(factory) is True
+    result = factory.create(None)
+    assert result == ("orig", None)
+    assert channel_is_signed() is True
+    set_channel_security_mode(None)
+
+
+def test_channel_mode_server_warns_when_no_factory_wrapped(monkeypatch):
+    async def _noop(self):
+        return None
+
+    warnings: list[str] = []
+    monkeypatch.setattr(srv.Server, "_setup_server_nodes", _noop, raising=False)
+    monkeypatch.setattr(srv, "log_warn", warnings.append)
+
+    server = srv._ChannelModeServer.__new__(srv._ChannelModeServer)
+    server._policies = []
+    asyncio.run(server._setup_server_nodes())
+
+    assert warnings
+    assert "fail-closed" in warnings[0]
+
+
+def test_channel_mode_server_wraps_present_factory_without_warning(monkeypatch):
+    async def _noop(self):
+        return None
+
+    class _Factory:
+        mode = ua.MessageSecurityMode.SignAndEncrypt
+
+        def create(self, peer):
+            return peer
+
+    warnings: list[str] = []
+    monkeypatch.setattr(srv.Server, "_setup_server_nodes", _noop, raising=False)
+    monkeypatch.setattr(srv, "log_warn", warnings.append)
+
+    factory = _Factory()
+    server = srv._ChannelModeServer.__new__(srv._ChannelModeServer)
+    server._policies = [factory]
+    set_channel_security_mode(None)
+    asyncio.run(server._setup_server_nodes())
+
+    assert warnings == []
+    factory.create(None)
+    assert channel_is_signed() is True
+    set_channel_security_mode(None)
+
+
+# ---------------------------------------------------------------------------
 # End to end: a running server denies the None-channel certificate write and
 # allows the same certificate over a SignAndEncrypt channel
 # ---------------------------------------------------------------------------
@@ -231,7 +306,7 @@ async def _none_channel_cert_write_is_denied(url: str, cert: Path, key: Path) ->
     client.application_uri = CLIENT_URI
     client.user_certificate = x509.load_pem_x509_certificate(cert.read_bytes())
     client.user_private_key = await uacrypto.load_private_key(str(key), extension="pem")
-    with pytest.raises(Exception):
+    with pytest.raises(BadUserAccessDenied):
         # Certificate identity over the None channel: login (or the write) must fail.
         await client.connect()
         node = await _find_setpoint(client)
