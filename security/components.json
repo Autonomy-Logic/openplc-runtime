@@ -32,6 +32,15 @@
         { "name": "openplc:location", "value": "core/src/drivers/plugins/native/s7comm/snap7" },
         { "name": "openplc:licenseSource", "value": "core/src/drivers/plugins/native/s7comm/snap7/core/s7_server.h header" }
       ],
+      "pedigree": {
+        "patches": [
+          {
+            "type": "unofficial",
+            "resolves": [{ "type": "security", "id": "CVE-2026-15105" }]
+          }
+        ],
+        "notes": "The vendored copy carries local security patches: the S7 server bounds the ReadVar reply by the negotiated PDU size, and COTP connection and disconnect requests are length-checked before they are answered."
+      },
       "versionFrom": {
         "file": "core/src/drivers/plugins/native/s7comm/snap7/core/s7_server.h",
         "pattern": "PROJECT SNAP7\\s+(\\d+\\.\\d+\\.\\d+)"

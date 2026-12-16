@@ -22,7 +22,15 @@
   "licenseNote": "The OpenPLC Runtime is dual-licensed: GPLv3 or a commercial licence from Autonomy Logic. Third-party licences are those recorded in the SBOM. Notable: Snap7 (S7comm plugin) is LGPL-3.0-or-later, EtherDOG is GPL-3.0-or-later, and SOEM (linked into EtherDOG) is GPLv3 or a commercial licence from rt-labs.",
   "affected": [],
   "mitigated": [],
-  "notAffected": [],
+  "notAffected": [
+    {
+      "justification": "vulnerable_code_not_present",
+      "count": "1",
+      "components": "snap7 1.4.3 (vendored, locally patched)",
+      "basis": "The vendored Snap7 S7 server carries a local patch: the ReadVar reply is bounded by the negotiated PDU size, and COTP connection and disconnect requests whose declared length exceeds the receive buffer or the bytes received are dropped without a reply.",
+      "ids": ["CVE-2026-15105"]
+    }
+  ],
   "criticalNote": "",
   "remediation": [
     "Triage every advisory listed as untriaged and record its VEX determination."
