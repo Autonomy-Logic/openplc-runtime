@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 
-// Raw S7comm (TPKT / COTP / S7) client helpers over a plain TCP socket and the plugin JSON
-// config writer, shared by test_s7comm_server.cpp and test_s7comm_wiring.cpp. The abuse requests
-// of the scenarios are hand-built here so the exact bytes reach the vendored Snap7 server, which
-// is why the Snap7 client (Cli_*) is not used for them. Functions have internal linkage so the
-// header can be included by more than one test translation unit.
-
 #ifndef S7_WIRE_H
 #define S7_WIRE_H
 
@@ -236,6 +230,6 @@ static ReadReply read_single(int fd, uint8_t area, uint8_t transport, uint16_t e
     return out;
 }
 
-} // namespace s7wire
+}
 
-#endif /* S7_WIRE_H */
+#endif

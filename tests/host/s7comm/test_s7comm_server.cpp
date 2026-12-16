@@ -1,16 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 
-// Host integration tests of the vendored Snap7 S7 server as the S7comm plugin runs it. Each
-// scenario is selected by argv[1] and runs in its own process so a sanitizer abort in one does
-// not hide the others:
-//   as-01  ReadVar item larger than the negotiated PDU (M1), plugin-started server, PDU 480.
-//   as-02  ReadVar whose reply with item headers exceeds the PDU (M2), Snap7 server API, PDU 4096.
-//   as-03-cr  COTP connection request with an oversized declared length (M3), plugin server.
-//   as-03-dr  COTP disconnect request with an oversized declared length (M3), plugin server.
-//   ac3    a normal read and write still work through the plugin (guards unchanged behaviour).
-// Built and run by tests/host/s7comm/run.sh under ASan/UBSan.
-
 #include "snap7_libmain.h"
 #include "s7_server.h"
 #include "s7_types.h"

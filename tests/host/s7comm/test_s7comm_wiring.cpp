@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 
-// Wiring test: loads the s7comm plugin exactly as the project builds and ships it (its own CMake,
-// dlopen), starts it with a real config and proves the fix is present in that artifact: the AS-01
-// oversized ReadVar gets item return code 0x85 and the server still negotiates a PDU on a new
-// connection. Takes the path to libs7comm_plugin.so as argv[1]. Built and run by
-// tests/host/s7comm/run.sh.
-
 #include "s7_wire.h"
 
 #include "plugin_types.h"

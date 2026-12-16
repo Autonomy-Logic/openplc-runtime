@@ -2,14 +2,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Autonomy®
 
-# S7comm plugin and vendored Snap7 server tests. Per compiler pair it builds test_s7comm_server
-# under ASan/UBSan (the Snap7 and plugin sources keep their warning suppressions and are not built
-# with -Werror; the test sources are) and runs each scenario in its own process, so a sanitizer
-# abort in one does not hide the others. It then builds the plugin with its own CMake, as
-# install.sh does, and runs test_s7comm_wiring against libs7comm_plugin.so. Sanitizers are
-# mandatory: when no compiler pair can build with AddressSanitizer, the script exits non-zero,
-# because the scenarios' "no memory error" cannot be checked without them. Not run in CI.
-
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -113,9 +105,6 @@ for pair in "${PAIRS[@]}"; do
     objs=()
     # shellcheck disable=SC2206
     san_flags=($SAN)
-    # The UBSan alignment check is off for the Snap7 sources (core/, sys/, lib/) and
-    # s7comm_plugin.cpp, which load wire data through unaligned pointer casts (ReadArea,
-    # write_int_to_openplc_journal). The C and test sources build with the full sanitizer flags.
     vendor_san=("${san_flags[@]}" -fno-sanitize=alignment)
     for src in "${SNAP7_CPP[@]}"; do
         obj="$objdir/$(basename "${src%.cpp}").o"
@@ -167,7 +156,6 @@ if [ "$sanitized_pairs" -eq 0 ]; then
     exit 2
 fi
 
-# Wiring: build the plugin exactly as install.sh does, then dlopen it.
 echo ""
 echo "=== wiring ==="
 if ! command -v cmake > /dev/null 2>&1; then
