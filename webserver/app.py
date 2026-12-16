@@ -48,6 +48,7 @@ from webserver.plcapp_management import (
     safe_extract,
     update_plugin_configurations,
 )
+from webserver.request_handler import BoundedDiscardRequestHandler
 from webserver.restapi import (
     app_restapi,
     apply_user_schema_migrations,
@@ -664,6 +665,7 @@ def run_https():
             use_reloader=False,
             log_output=False,
             allow_unsafe_werkzeug=True,
+            request_handler=BoundedDiscardRequestHandler,
         )
 
     except FileNotFoundError:
