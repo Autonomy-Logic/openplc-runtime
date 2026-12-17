@@ -3,16 +3,24 @@
 
 // Host test: MQTT sessions on the network service, driven through the C1 calls
 // the blocks make against a scripted broker on 127.0.0.1, with the log
-// captured. Needs OPENPLC_MQTT_TEST_HOOKS for mqtt_service_test_hold_slot.
+// captured. Needs OPENPLC_MQTT_TEST_HOOKS for the service's test hooks.
 
 #include "mqtt_harness.h"
+#include "task_policy.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <csetjmp>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
+#include <future>
+#include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 /** Bound on the wait for a client to connect again after the broker dropped it: the 1 s retry plus margin. */
@@ -411,6 +419,185 @@ static void held_slot_never_blocks_a_block_call()
     release(c);
 }
 
+/** Jobs a connection holds on Runtime v4: publishes and unsubscribes in flight or finished. */
+static const int JOBS_PER_CONNECTION = 32;
+
+/** With every job of a connection in use, a new publish recycles a finished job whose end was read, so a finished job nobody read yet still answers DONE. QoS 1: A ends on its PUBACK, which the broker sends before every later one. */
+static void unread_finished_job_outlives_read_ones()
+{
+    std::printf("jobs: a new publish recycles a read job before a finished job nobody read\n");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+
+    uint16_t unread = 0;
+    CHECK(publish(c, "plant/line1/a", "a", 1, &unread) == OPENPLC_MQTT_ERR_OK, "publish A answers OK");
+    CHECK(scan_until({&c}, [&] { return broker.publishes().size() >= 1; }, SERVICE_DEADLINE_MS),
+          "the broker received A, whose job is never polled");
+
+    bool all_read = true;
+    for (int i = 1; i < JOBS_PER_CONNECTION && all_read; ++i)
+    {
+        uint16_t job = 0;
+        openplc_mqtt_job_status js{};
+        all_read = publish(c, "plant/line1/b", "b", 1, &job) == OPENPLC_MQTT_ERR_OK &&
+                   scan_until(
+                       {&c},
+                       [&]
+                       {
+                           openplc_mqtt_job_poll(c.slot, job, &js);
+                           return js.done;
+                       },
+                       SERVICE_DEADLINE_MS);
+    }
+    CHECK(all_read, "31 more publishes end DONE, each read by job_poll");
+
+    uint16_t next = 0;
+    CHECK(publish(c, "plant/line1/c", "c", 1, &next) == OPENPLC_MQTT_ERR_OK,
+          "one more publish recycles a finished job");
+
+    openplc_mqtt_job_status js{};
+    openplc_mqtt_job_poll(c.slot, unread, &js);
+    if (!js.done || js.error)
+    {
+        std::printf("  FAIL  job_poll(A) answers DONE, got done=%d error=%d error_code=%d\n", js.done ? 1 : 0,
+                    js.error ? 1 : 0, static_cast<int>(js.error_code));
+        g_failures++;
+    }
+    release(c);
+}
+
+/** Longest mqtt_service_close_all may take after an aborted block call. */
+static const int CLOSE_ALL_BOUND_MS = 2000;
+
+/** Recovery point of the thread standing in for a PLC task. */
+static thread_local sigjmp_buf t_abort_point;
+
+/** Set while the stand-in task runs its body, as PlcTaskCtx::in_body is. */
+static thread_local volatile sig_atomic_t t_in_body = 0;
+
+/** Set on the stand-in task until the block-lock hook has raised the abort once. */
+static thread_local bool t_abort_on_lock = false;
+
+/** Abort signals the block-lock hook raised. */
+static std::atomic<int> g_lock_aborts{0};
+
+/** Jumps out of the stand-in task's body to its recovery point, as plc_abort_handler does. */
+static void abort_handler(int)
+{
+    if (t_in_body)
+        siglongjmp(t_abort_point, 1);
+}
+
+/** Block-lock hook: raises the watchdog abort on the stand-in task, once, while it holds the slot lock. */
+static void abort_on_block_lock(uint8_t)
+{
+    if (!t_abort_on_lock)
+        return;
+    t_abort_on_lock = false;
+    g_lock_aborts.fetch_add(1);
+    raise(PLC_TASK_ABORT_SIGNAL);
+}
+
+/** Stand-in PLC task: runs `call` every 1 ms until the abort jumps out of it; the thread then exits. */
+static void aborted_task_body(const std::function<void()> *call, std::atomic<bool> *jumped)
+{
+    t_abort_on_lock = true;
+    if (sigsetjmp(t_abort_point, 1) != 0)
+    {
+        t_in_body = 0;
+        jumped->store(true);
+        return;
+    }
+    t_in_body = 1;
+    auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(SERVICE_DEADLINE_MS);
+    while (std::chrono::steady_clock::now() < end)
+    {
+        (*call)();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    t_in_body = 0;
+}
+
+/** Runs `call` on a new stand-in PLC task until the abort jumps out of it; true when it jumped. */
+static bool run_aborted_task(const std::function<void()> &call)
+{
+    std::atomic<bool> jumped{false};
+    std::thread task(aborted_task_body, &call, &jumped);
+    task.join();
+    return jumped.load();
+}
+
+/** Runs mqtt_service_close_all on its own thread; true when it returned within `ms`. A call that never returns is left behind. */
+static bool close_all_returns_within(int ms)
+{
+    auto returned = std::make_shared<std::promise<void>>();
+    std::future<void> done = returned->get_future();
+    std::thread(
+        [returned]
+        {
+            mqtt_service_close_all();
+            returned->set_value();
+        })
+        .detach();
+    return done.wait_for(std::chrono::milliseconds(ms)) == std::future_status::ready;
+}
+
+enum class LockWindow
+{
+    ClaimSlot,
+    ClientPoll,
+    ReceivePop
+};
+
+/** A watchdog abort delivered while a block call holds a slot lock leaves no lock behind: the stop path returns and a new client connects. */
+static void aborted_task_never_keeps_a_slot_lock(LockWindow window)
+{
+    const char *name = window == LockWindow::ClaimSlot    ? "claim_slot (rising edge of ENABLE)"
+                       : window == LockWindow::ClientPoll ? "client_poll on a connected client"
+                                                          : "receive_pop on an active subscription";
+    std::printf("abort: a task aborted inside %s keeps no slot lock\n", name);
+    struct sigaction sa{};
+    sa.sa_handler = abort_handler;
+    sigemptyset(&sa.sa_mask);
+    sigaction(PLC_TASK_ABORT_SIGNAL, &sa, nullptr);
+
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    uint8_t sub = 0;
+    if (window != LockWindow::ClaimSlot)
+        CHECK(connect(c), "the client connects");
+    if (window == LockWindow::ReceivePop)
+        CHECK(subscribe_active(c, "plant/+/cmd", 0, &sub), "the subscription is active");
+
+    const int aborts_before = g_lock_aborts.load();
+    mqtt_service_test_on_block_lock(abort_on_block_lock);
+    bool jumped = run_aborted_task(
+        [&]
+        {
+            if (window == LockWindow::ReceivePop)
+                pop(c.slot, sub, nullptr);
+            else
+                c.scan();
+        });
+    mqtt_service_test_on_block_lock(nullptr);
+    CHECK(g_lock_aborts.load() == aborts_before + 1, "the hook raised the abort while the block call held the lock");
+    CHECK(jumped, "the abort jumped out of the stand-in task");
+
+    if (!close_all_returns_within(CLOSE_ALL_BOUND_MS))
+    {
+        std::printf("  FAIL  mqtt_service_close_all did not return within %d ms: the aborted task kept a slot lock\n",
+                    CLOSE_ALL_BOUND_MS);
+        std::fflush(stdout);
+        std::_Exit(1);
+    }
+
+    BlockClient next(broker.port());
+    next.client_id = "line1-plc-next";
+    CHECK(connect(next), "a new client claims a slot and connects after the stop");
+    release(next);
+}
+
 int main()
 {
     return run_cases(
@@ -433,5 +620,9 @@ int main()
             password_never_logged(LoginOutcome::LostAndRetried);
             empty_client_id_is_generated();
             held_slot_never_blocks_a_block_call();
+            unread_finished_job_outlives_read_ones();
+            aborted_task_never_keeps_a_slot_lock(LockWindow::ClaimSlot);
+            aborted_task_never_keeps_a_slot_lock(LockWindow::ClientPoll);
+            aborted_task_never_keeps_a_slot_lock(LockWindow::ReceivePop);
         });
 }
