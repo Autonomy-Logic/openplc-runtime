@@ -467,6 +467,76 @@ static void unread_finished_job_outlives_read_ones()
     release(c);
 }
 
+/** Block-lock hook: makes the service stop at `slot` before it next reads the slot's state. */
+static void hold_service_at_locked_slot(uint8_t slot)
+{
+    mqtt_service_test_hold_slot(slot, true);
+}
+
+/** Claims with `c` until it holds slot number `slot`, disabling it again on any other slot; true when it does. */
+static bool claim_slot_number(BlockClient &c, uint8_t slot)
+{
+    return scan_until(
+        {&c},
+        [&]
+        {
+            if (c.slot != 0 && c.slot != slot)
+            {
+                c.enable = false;
+                c.scan();
+                c.enable = true;
+            }
+            return c.slot == slot;
+        },
+        SERVICE_DEADLINE_MS);
+}
+
+/** A slot whose last connection was reset while its DISCONNECT was still unsent gives a new connection QoS 0 publishes that end DONE. */
+static void qos0_publish_ends_done_after_unsent_bytes_dropped()
+{
+    std::printf("jobs: a QoS 0 publish ends DONE on a slot whose last connection dropped unsent bytes\n");
+    fake_mqtt::Broker broker;
+    BlockClient c(broker.port());
+    CHECK(connect(c), "the client connects");
+    const uint8_t slot = c.slot;
+
+    c.enable = false;
+    mqtt_service_test_on_block_lock(hold_service_at_locked_slot);
+    bool disabled = scan_until({&c}, [&] { return c.slot == 0; }, SERVICE_DEADLINE_MS);
+    mqtt_service_test_on_block_lock(nullptr);
+    CHECK(disabled, "the program disables the client while the service is held before the close");
+
+    broker.reset_connections();
+    CHECK(scan_until({&c}, [&] { return broker.closed(0); }, SERVICE_DEADLINE_MS),
+          "the broker resets the connection before the service closes it");
+    mqtt_service_test_hold_slot(slot, false);
+
+    BlockClient next(broker.port());
+    next.client_id = "line1-plc-next";
+    CHECK(claim_slot_number(next, slot), "a new client takes the slot of the reset connection");
+    CHECK(connect(next), "the new client connects");
+
+    uint16_t job = 0;
+    CHECK(publish(next, "plant/line1/q", "q", 0, &job) == OPENPLC_MQTT_ERR_OK, "the QoS 0 publish answers OK");
+    openplc_mqtt_job_status js{};
+    bool done = scan_until(
+        {&next},
+        [&]
+        {
+            openplc_mqtt_job_poll(next.slot, job, &js);
+            return js.done;
+        },
+        SERVICE_DEADLINE_MS);
+    if (!done)
+    {
+        std::printf("  FAIL  the QoS 0 publish ends DONE within %d ms, got done=%d busy=%d error=%d error_code=%d\n",
+                    SERVICE_DEADLINE_MS, js.done ? 1 : 0, js.busy ? 1 : 0, js.error ? 1 : 0,
+                    static_cast<int>(js.error_code));
+        g_failures++;
+    }
+    release(next);
+}
+
 /** Longest mqtt_service_close_all may take after an aborted block call. */
 static const int CLOSE_ALL_BOUND_MS = 2000;
 
@@ -621,6 +691,7 @@ int main()
             empty_client_id_is_generated();
             held_slot_never_blocks_a_block_call();
             unread_finished_job_outlives_read_ones();
+            qos0_publish_ends_done_after_unsent_bytes_dropped();
             aborted_task_never_keeps_a_slot_lock(LockWindow::ClaimSlot);
             aborted_task_never_keeps_a_slot_lock(LockWindow::ClientPoll);
             aborted_task_never_keeps_a_slot_lock(LockWindow::ReceivePop);

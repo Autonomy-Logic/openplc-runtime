@@ -253,6 +253,23 @@ class Broker
         cv_.notify_all();
     }
 
+    /** Resets every open connection from the broker side with an abortive close (RST), so the client's next send fails. */
+    void reset_connections()
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        for (auto &c : conns_)
+        {
+            if (c->open)
+            {
+                linger abort_on_close{1, 0};
+                ::setsockopt(c->fd, SOL_SOCKET, SO_LINGER, &abort_on_close, sizeof abort_on_close);
+                ::shutdown(c->fd, SHUT_RD);
+                c->open = false;
+            }
+        }
+        cv_.notify_all();
+    }
+
     /** Sends a PUBLISH to the client on connection `index`. */
     void publish_to(size_t index, const std::string &topic, const std::string &payload, uint8_t qos,
                     uint16_t packet_id = 0)
