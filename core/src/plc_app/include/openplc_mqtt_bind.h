@@ -14,7 +14,7 @@ extern "C"
 #endif
 
     /**
-     * The MQTT client operations plc_main hands to a program: one function per C1
+     * The MQTT client operations plc_main hands to a program: one function per
      * call of openplc_mqtt.h, with the same signature, named after the call
      * without its openplc_mqtt_ prefix.
      */
@@ -45,7 +45,7 @@ extern "C"
      * @param ops The operations table, or NULL to unbind.
      * @param version The caller's OPENPLC_MQTT_API_VERSION.
      * @return 0 when bound or unbound; -1 when `version` differs from the bridge's,
-     *         which then stays unbound. Unbound, every C1 call answers
+     *         which then stays unbound. Unbound, every call answers
      *         OPENPLC_MQTT_ERR_NOT_SUPPORTED_ON_TARGET and never reaches a table.
      */
     int openplc_mqtt_bind(const openplc_mqtt_ops *ops, uint32_t version);

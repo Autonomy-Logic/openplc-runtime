@@ -43,7 +43,7 @@ def test_wiring_fixture_so_loaded_by_plc_main_connects(runtime, broker):
 
 
 def test_tc55_one_message_per_rising_edge_payload_unchanged(runtime, broker, subscriber):
-    """TC55 / AC15 b1: EXECUTE held TRUE for 20 scans sends exactly one byte-identical message; BUSY then DONE."""
+    """EXECUTE held TRUE for 20 scans sends exactly one byte-identical message; BUSY then DONE."""
     broker.start()
     sub = subscriber()
     runtime("publish")
@@ -66,7 +66,7 @@ def test_tc55_one_message_per_rising_edge_payload_unchanged(runtime, broker, sub
     ],
 )
 def test_tc59_publish_while_not_connected_is_never_sent_later(variant, runtime, broker, subscriber):
-    """TC59 / AC15 b4: "p1" published while the broker is down, or with CLIENT left unbound while client1 is
+    """Message "p1" published while the broker is down, or with CLIENT left unbound while client1 is
     connected, reports NOT_CONNECTED (10) and never reaches a subscriber."""
     if variant == "publish":
         rt = runtime(variant)
@@ -102,7 +102,7 @@ TC63_CONDITIONS = [
 
 @pytest.mark.parametrize("variant", TC63_CONDITIONS)
 def test_tc63_no_mqtt_call_waits_on_the_network_inside_the_scan(variant, runtime, broker, request):
-    """TC63 / AC16 b5: for 120 s of each broker condition, the 10 ms task logs no scan overrun."""
+    """For 120 s of each broker condition, the 10 ms task logs no scan overrun."""
     if variant == "tc63-ok":
         broker.start()
     if variant == "tc63-dns":
@@ -125,7 +125,7 @@ def test_tc63_no_mqtt_call_waits_on_the_network_inside_the_scan(variant, runtime
 
 @pytest.mark.parametrize("state", ["connected", "retrying"])
 def test_tc67_disabling_the_client_closes_it_and_stops_the_retries(state, runtime, broker):
-    """TC67 / AC17 b3: after the program sets ENABLE FALSE, no connection attempt reaches 10.0.0.5:1883 for 60 s."""
+    """After the program sets ENABLE FALSE, no connection attempt reaches 10.0.0.5:1883 for 60 s."""
     if state == "connected":
         broker.start()
         runtime("publish")
@@ -152,7 +152,7 @@ TC68_ROWS = [
 
 @pytest.mark.parametrize("reach,action", TC68_ROWS)
 def test_tc68_stop_and_replacement_leave_no_connection_of_the_old_program(reach, action, runtime, broker):
-    """TC68 / AC05 b2: the action completes, plc_main holds no socket to the broker, and the broker keeps no client of program A."""
+    """The action completes, plc_main holds no socket to the broker, and the broker keeps no client of program A."""
     broker.start()
     rt = runtime("two-clients")
     assert broker.wait_connected("prog-a-1", 15) and broker.wait_connected("prog-a-2", 15), broker.log()[-2000:]
@@ -199,7 +199,7 @@ AS_RT_04_ROWS = [
 def test_as_rt_04_a_stalling_broker_cannot_hold_a_stop_or_a_replacement(
     stall, action, runtime, stall_server, no_mqtt_baseline
 ):
-    """AS-RT-04: the action ends within 1 s of the no-MQTT baseline, no socket to the broker host remains, plc_main keeps running."""
+    """The action ends within 1 s of the no-MQTT baseline, no socket to the broker host remains, plc_main keeps running."""
     server = stall_server(stall)
     rt = runtime("flood")
     assert server.accepted.wait(20), "program A never connected to the stalling broker"
@@ -229,7 +229,7 @@ TC69_ROWS = [
 
 @pytest.mark.parametrize("variant,broker_password,expected", TC69_ROWS)
 def test_tc69_anonymous_and_password_login(variant, broker_password, expected, runtime, broker, subscriber):
-    """TC69 / AC06 b1: MQTT_CLIENT reports connected, or AUTH_REFUSED (3) for a wrong password."""
+    """MQTT_CLIENT reports connected, or AUTH_REFUSED (3) for a wrong password."""
     broker.start(password_for_plc01=broker_password)
     sub = subscriber(password=broker_password)
     runtime(variant)
@@ -241,7 +241,7 @@ def test_tc69_anonymous_and_password_login(variant, broker_password, expected, r
 
 @pytest.mark.parametrize("outcome", ["succeeds", "refused", "lost-and-retried"])
 def test_tc73_no_password_in_the_runtime_log(outcome, runtime, broker, subscriber):
-    """TC73 / AC06 b6: with password Mq-pass-184 as input, the runtime log never shows it, whatever the connection does."""
+    """With password Mq-pass-184 as input, the runtime log never shows it, whatever the connection does."""
     broker.start(password_for_plc01=PASSWORD if outcome != "refused" else "other-184")
     rt = runtime("login-ok")
 
@@ -263,7 +263,7 @@ def test_tc73_no_password_in_the_runtime_log(outcome, runtime, broker, subscribe
 
 
 def test_ac05_broker_loss_keeps_the_plc_running_and_is_reported(runtime, broker, subscriber):
-    """AC05 b1: with the broker gone, the PLC stays RUNNING with no scan overrun, and MQTT_CLIENT reports the loss."""
+    """With the broker gone, the PLC stays RUNNING with no scan overrun, and MQTT_CLIENT reports the loss."""
     broker.start()
     sub = subscriber()
     rt = runtime("publish")

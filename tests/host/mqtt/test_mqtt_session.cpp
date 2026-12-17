@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 
-// Host test: MQTT sessions on the network service, driven through the C1 calls
+// Host test: MQTT sessions on the network service, driven through the MQTT calls
 // the blocks make against a scripted broker on 127.0.0.1, with the log
 // captured. Needs OPENPLC_MQTT_TEST_HOOKS for the service's test hooks.
 
@@ -39,7 +39,7 @@ static openplc_mqtt_err publish(const BlockClient &c, const std::string &topic, 
                                       job);
 }
 
-/** TC55 / AC15 b1: one QoS 1 publish reaches the broker once, byte-identical, and its job goes BUSY then DONE. */
+/** One QoS 1 publish reaches the broker once, byte-identical, and its job goes BUSY then DONE. */
 static void publish_arrives_once_unchanged()
 {
     std::printf("publish: one QoS 1 message, payload unchanged, BUSY then DONE\n");
@@ -81,7 +81,7 @@ enum class OverLimit
     Topic
 };
 
-/** TC57 rows 4 and 5 / AC15 b3: a 1,025-byte payload or a 255-byte topic is refused with TOO_LONG at once and never sent; a publish at the limit then arrives whole. */
+/** A 1,025-byte payload or a 255-byte topic is refused with TOO_LONG at once and never sent; a publish at the limit then arrives whole. */
 static void over_long_publish_is_refused_never_cut(OverLimit over)
 {
     const bool payload_row = over == OverLimit::Payload;
@@ -110,7 +110,7 @@ static void over_long_publish_is_refused_never_cut(OverLimit over)
     release(c);
 }
 
-/** TC59 / AC15 b4: a publish before the client is connected answers NOT_CONNECTED at once and is never sent later. */
+/** A publish before the client is connected answers NOT_CONNECTED at once and is never sent later. */
 static void publish_while_not_connected_is_never_sent()
 {
     std::printf("publish: NOT_CONNECTED before the CONNACK, and never sent after it\n");
@@ -141,7 +141,7 @@ enum class LossCause
     ProgramDisables
 };
 
-/** TD25: a QoS 1 publish in flight when the connection drops or the program disables the client ends with CONNECTION_LOST. */
+/** A QoS 1 publish in flight when the connection drops or the program disables the client ends with CONNECTION_LOST. */
 static void in_flight_publish_ends_connection_lost(LossCause cause)
 {
     const char *name = cause == LossCause::BrokerDrops ? "the broker drops the connection" : "the program disables MQTT_CLIENT";
@@ -179,7 +179,7 @@ static void in_flight_publish_ends_connection_lost(LossCause cause)
     release(c);
 }
 
-/** TC67 / AC17 b3: disabling a connected client sends DISCONNECT and closes the connection. */
+/** Disabling a connected client sends DISCONNECT and closes the connection. */
 static void disable_sends_disconnect()
 {
     std::printf("disable: a connected client sends DISCONNECT and closes\n");
@@ -197,7 +197,7 @@ static void disable_sends_disconnect()
     release(c);
 }
 
-/** TC69 / C9: a CONNACK refusal maps to the client's error code: 1 to 3 give CONNECT_REFUSED, 4 and 5 AUTH_REFUSED. */
+/** A CONNACK refusal maps to the client's error code: 1 to 3 give CONNECT_REFUSED, 4 and 5 AUTH_REFUSED. */
 static void connack_refusal_maps_to_code(uint8_t connack, openplc_mqtt_err want)
 {
     std::printf("connect: CONNACK %u reports error code %d\n", connack, static_cast<int>(want));
@@ -215,7 +215,7 @@ static void connack_refusal_maps_to_code(uint8_t connack, openplc_mqtt_err want)
     release(c);
 }
 
-/** TC69 / AC06 b1: CONNECT carries a username and a password only when the block gives them. */
+/** CONNECT carries a username and a password only when the block gives them. */
 static void connect_carries_given_credentials(bool with_credentials)
 {
     std::printf("connect: %s login\n", with_credentials ? "username/password" : "anonymous");
@@ -252,7 +252,7 @@ enum class LoginOutcome
     LostAndRetried
 };
 
-/** TC73 / AC06 b6: whatever the connection does, no log line carries the password. */
+/** Whatever the connection does, no log line carries the password. */
 static void password_never_logged(LoginOutcome outcome)
 {
     const char *name = outcome == LoginOutcome::Accepted ? "succeeds"

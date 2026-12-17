@@ -425,7 +425,7 @@ class Flooder:
 
 
 class StallServer:
-    """A broker host that stalls on 10.0.0.5:1883 (Mosquitto stopped), for AS-RT-04.
+    """A broker host that stalls on 10.0.0.5:1883 (Mosquitto stopped).
 
     "trickle": after the CONNECT, sends one byte every 5 s and never completes a packet.
     "stop-reading": answers CONNACK accepted, then never reads again; its small receive

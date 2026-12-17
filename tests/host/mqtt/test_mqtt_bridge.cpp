@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 
-// Host test: the program-side bridge (mqtt_bridge.c) forwards the C1 calls to
+// Host test: the program-side bridge (mqtt_bridge.c) forwards the MQTT calls to
 // the ops table plc_main binds with openplc_mqtt_bind, refuses a table of
 // another API version and drops the table on unbind, against a recording fake.
 
@@ -87,7 +87,7 @@ static openplc_mqtt_ops make_fake_ops()
     return ops;
 }
 
-/** What each of the seven C1 calls answered, as codes (receive_pop negated back). */
+/** What each of the seven calls answered, as codes (receive_pop negated back). */
 struct Answers
 {
     openplc_mqtt_err code[7];
@@ -132,7 +132,7 @@ static bool all_answer(const Answers &a, openplc_mqtt_err want)
     return a.client_status_code == want;
 }
 
-/** C2: a table bound with OPENPLC_MQTT_API_VERSION receives every C1 call and its answers come back unchanged. */
+/** A table bound with OPENPLC_MQTT_API_VERSION receives every call and its answers come back unchanged. */
 static void bound_table_receives_every_call()
 {
     std::printf("bridge: a bound ops table receives every C1 call\n");
@@ -148,7 +148,7 @@ static void bound_table_receives_every_call()
     openplc_mqtt_bind(nullptr, OPENPLC_MQTT_API_VERSION);
 }
 
-/** C2: a table of another API version is refused; every C1 call then answers NOT_SUPPORTED_ON_TARGET. */
+/** A table of another API version is refused; every call then answers NOT_SUPPORTED_ON_TARGET. */
 static void other_version_is_refused()
 {
     std::printf("bridge: a table of another API version is refused\n");
@@ -164,7 +164,7 @@ static void other_version_is_refused()
     openplc_mqtt_bind(nullptr, OPENPLC_MQTT_API_VERSION);
 }
 
-/** C2: binding NULL drops the table; every C1 call then answers NOT_SUPPORTED_ON_TARGET and never reaches it. */
+/** Binding NULL drops the table; every call then answers NOT_SUPPORTED_ON_TARGET and never reaches it. */
 static void null_unbinds()
 {
     std::printf("bridge: binding NULL unbinds the table\n");

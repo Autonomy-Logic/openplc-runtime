@@ -289,7 +289,7 @@ static openplc_mqtt_err claim_slot(uint8_t *slot, const openplc_mqtt_client_conf
     return status_result(st);
 }
 
-/** C1 client_poll: edges by try-lock only, status from the slot's atomics; never waits. */
+/** client_poll: edges by try-lock only, status from the slot's atomics; never waits. */
 static openplc_mqtt_err svc_client_poll(uint8_t *slot, const openplc_mqtt_client_config *cfg,
                                         bool enable, openplc_mqtt_client_status *st)
 {
@@ -444,7 +444,7 @@ static openplc_mqtt_err start_job(uint8_t slot, mqtt_job_kind kind, const char *
     return OPENPLC_MQTT_ERR_OK;
 }
 
-/** C1 publish_start: checks the inputs, copies topic and payload into a free job and queues it;
+/** publish_start: checks the inputs, copies topic and payload into a free job and queues it;
  * never waits. */
 static openplc_mqtt_err svc_publish_start(uint8_t slot, const char *topic, size_t topic_len,
                                           const uint8_t *payload, size_t payload_len, uint8_t qos,
@@ -462,7 +462,7 @@ static openplc_mqtt_err svc_publish_start(uint8_t slot, const char *topic, size_
                      job_out);
 }
 
-/** C1 job_poll: reads a job by the slot it started on; a handle of an earlier use answers
+/** job_poll: reads a job by the slot it started on; a handle of an earlier use answers
  * CONNECTION_LOST. */
 static openplc_mqtt_err svc_job_poll(uint8_t slot, uint16_t job, openplc_mqtt_job_status *st)
 {
@@ -566,7 +566,7 @@ static mqtt_subscription *claim_sub(mqtt_connection *c, size_t *index_out)
     return NULL;
 }
 
-/** C1 subscribe_start: checks the filter, claims one of the connection's 16 subscriptions and
+/** subscribe_start: checks the filter, claims one of the connection's 16 subscriptions and
  * queues its SUBSCRIBE; never waits. */
 static openplc_mqtt_err svc_subscribe_start(uint8_t slot, const char *filter, size_t filter_len,
                                             uint8_t qos, uint8_t *sub_out)
@@ -604,7 +604,7 @@ static openplc_mqtt_err svc_subscribe_start(uint8_t slot, const char *filter, si
     return OPENPLC_MQTT_ERR_OK;
 }
 
-/** C1 unsubscribe_start: checks the filter and queues an UNSUBSCRIBE job; never waits. */
+/** unsubscribe_start: checks the filter and queues an UNSUBSCRIBE job; never waits. */
 static openplc_mqtt_err svc_unsubscribe_start(uint8_t slot, const char *filter, size_t filter_len,
                                               uint16_t *job_out)
 {
@@ -622,7 +622,7 @@ static mqtt_subscription *sub_entry(mqtt_connection *c, uint8_t sub)
     return &c->subs[sub & ((1u << MQTT_SUB_INDEX_BITS) - 1u)];
 }
 
-/** C1 subscription_poll: reads a subscription's atomics by the slot it started on; a handle of an
+/** subscription_poll: reads a subscription's atomics by the slot it started on; a handle of an
  * earlier use answers CONNECTION_LOST. A TOO_LONG it reads is returned once and reset to OK by a
  * compare-exchange, so a code stored after the read stays. */
 static openplc_mqtt_err svc_subscription_poll(uint8_t slot, uint8_t sub,
@@ -663,7 +663,7 @@ static openplc_mqtt_err svc_subscription_poll(uint8_t slot, uint8_t sub,
     return st->last_error_code;
 }
 
-/** C1 receive_pop: takes the slot lock with a try-lock only and pops the oldest queued message;
+/** receive_pop: takes the slot lock with a try-lock only and pops the oldest queued message;
  * returns 0 while the service holds the slot. */
 static int svc_receive_pop(uint8_t slot, uint8_t sub, char *topic, size_t topic_cap,
                            size_t *topic_len_out, uint8_t *payload, size_t payload_cap,

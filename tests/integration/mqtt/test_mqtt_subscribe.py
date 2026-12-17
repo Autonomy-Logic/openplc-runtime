@@ -59,7 +59,7 @@ def settled(payload):
 
 
 def test_wiring_subscribed_fixture_reads_a_wildcard_message(runtime, broker, subscriber):
-    """Wiring and TC56 / AC15 b2: the subscribe fixture loaded by plc_main reads "start" from plant/line2/cmd through plant/+/cmd, with its actual topic."""
+    """Wiring: the subscribe fixture loaded by plc_main reads "start" from plant/line2/cmd through plant/+/cmd, with its actual topic."""
     broker.start()
     sub = subscriber()
     runtime("subscribe")
@@ -69,7 +69,7 @@ def test_wiring_subscribed_fixture_reads_a_wildcard_message(runtime, broker, sub
 
 
 def test_twenty_rising_edges_hold_one_subscription(runtime, broker, subscriber):
-    """AC17 b1: 20 rising edges of EXECUTE on one MQTT_SUBSCRIBE leave it subscribed with no error, and one message on plant/line1/cmd is read once."""
+    """20 rising edges of EXECUTE on one MQTT_SUBSCRIBE leave it subscribed with no error, and one message on plant/line1/cmd is read once."""
     broker.start()
     sub = subscriber()
     runtime("resubscribe")
@@ -87,7 +87,7 @@ def test_twenty_rising_edges_hold_one_subscription(runtime, broker, subscriber):
 
 
 def test_a_disable_after_an_unsubscribe_ends_the_subscription_and_a_new_edge_subscribes(runtime, broker, subscriber):
-    """AC17 b1: after MQTT_UNSUBSCRIBE of the held filter, a client disable ends MQTT_SUBSCRIBE with 19, and the rising edge of CONNECTED after the re-enable subscribes again."""
+    """After MQTT_UNSUBSCRIBE of the held filter, a client disable ends MQTT_SUBSCRIBE with 19, and the rising edge of CONNECTED after the re-enable subscribes again."""
     broker.start()
     sub = subscriber()
     runtime("unsub-disable")
@@ -104,7 +104,7 @@ def test_a_disable_after_an_unsubscribe_ends_the_subscription_and_a_new_edge_sub
 
 
 def test_tc66_after_a_broker_outage_the_subscription_receives_again(runtime, broker, subscriber):
-    """TC66 / AC17 b2: Mosquitto down for 5 s; the client reconnects at its 7 s attempt, reports the loss, and plant/+/cmd reads "stop" with no program action."""
+    """Mosquitto down for 5 s; the client reconnects at its 7 s attempt, reports the loss, and plant/+/cmd reads "stop" with no program action."""
     broker.start()
     sub = subscriber()
     runtime("subscribe")
@@ -130,7 +130,7 @@ def test_tc66_after_a_broker_outage_the_subscription_receives_again(runtime, bro
 
 
 def test_as_rt_03_a_message_flood_does_not_stall_the_scan(runtime, broker, subscriber):
-    """AS-RT-03 / SEC04: 4 publishers send 1,000 QoS 0 messages of 1,024 bytes per second to plant/line1/x for 60 s; no scan overrun, LOST_COUNT above 0, and ERROR_ID back to 0 once the flood stops."""
+    """4 publishers send 1,000 QoS 0 messages of 1,024 bytes per second to plant/line1/x for 60 s; no scan overrun, LOST_COUNT above 0, and ERROR_ID back to 0 once the flood stops."""
     broker.start()
     sub = subscriber(topic="plant/flood/#", probe_topic="plant/flood/probe")
     rt = runtime("flood-sub")

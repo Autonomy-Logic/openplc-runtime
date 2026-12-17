@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Autonomy®
 
-"""Servers that never answer, for TC63: TCP on 10.0.0.6:1883 accepts and stays silent, UDP on 10.0.0.53:53 reads DNS queries and drops them."""
+"""Servers that never answer: TCP on 10.0.0.6:1883 accepts and stays silent, UDP on 10.0.0.53:53 reads DNS queries and drops them."""
 
 import socket
 import threading

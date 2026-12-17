@@ -27,7 +27,7 @@ struct CodeRow
     const char *name;
 };
 
-/** C9: the fixed value of every error code, in order, as the shared contract numbers them. */
+/** The fixed value of every error code, in order, as the shared contract numbers them. */
 static const CodeRow CODES[] = {
     {0, OPENPLC_MQTT_ERR_OK, "OK"},
     {1, OPENPLC_MQTT_ERR_NAME_RESOLUTION, "NAME_RESOLUTION"},

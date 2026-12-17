@@ -26,7 +26,7 @@ def report_topic(variant):
 def test_wiring_tc70_tls_default_connects_with_a_ca_from_the_project_list(
     pki, plant_host, runtime, broker, subscriber
 ):
-    """Wiring and TC70 row 2 / AC06 b2: plc_main running tls-plant, TLS left unset and CA
+    """Wiring: plc_main running tls-plant, TLS left unset and CA
     "plant-ca", connects to Mosquitto's TLS 1.2+ listener at broker.plant.local:8883."""
     broker.start(extra_lines=mosquitto_tls_lines(pki, require_client_cert=False))
     sub = subscriber()
@@ -39,7 +39,7 @@ def test_wiring_tc70_tls_default_connects_with_a_ca_from_the_project_list(
 
 
 def test_tc70_tls_default_connects_to_a_broker_with_a_public_ca(runtime, broker, subscriber):
-    """TC70 row 1 / AC06 b2: with TLS left unset and no CA name, the system CA bundle verifies
+    """With TLS left unset and no CA name, the system CA bundle verifies
     test.mosquitto.org:8886. Skipped, not passed, when that broker gives no verified handshake and
     accepted CONNACK within the client's 10 s connect timeout before the run, or when the client
     reports BROKER_UNREACHABLE (2) and a probe then needs over half that timeout. Codes 4 and 8,
@@ -75,7 +75,7 @@ TC71_ROWS = [
 def test_tc71_a_refused_broker_certificate_sends_no_connect(
     certificate, plant_host, tls_recorder, runtime, broker, subscriber
 ):
-    """TC71 rows 1-3 / AC06 b2, b5: a broker certificate that is expired, for another host or from
+    """A broker certificate that is expired, for another host or from
     a CA not trusted reports CERT_INVALID (4), and the fake broker receives no MQTT CONNECT."""
     broker.start()
     sub = subscriber()
@@ -97,7 +97,7 @@ TC72_ROWS = [
 
 @pytest.mark.parametrize("variant", TC72_ROWS)
 def test_tc72_client_certificate_login(variant, pki, plant_host, runtime, broker, subscriber):
-    """TC72 rows 1-2 / AC06 b3: certificate "plc01-cert" with its matching private key as an input
+    """Certificate "plc01-cert" with its matching private key as an input
     connects to a broker that requires client certificates issued by Plant CA 2026."""
     broker.start(extra_lines=mosquitto_tls_lines(pki, require_client_cert=True))
     sub = subscriber()
@@ -118,7 +118,7 @@ AS_RT_02_ROWS = [
 def test_as_rt_02_a_downgraded_handshake_carries_no_credentials(
     version, name, plant_host, tls_recorder, runtime, broker, subscriber
 ):
-    """AS-RT-02: a server for broker.plant.local, certified by Plant CA, that offers only TLS 1.0
+    """A server for broker.plant.local, certified by Plant CA, that offers only TLS 1.0
     or 1.1 gets no MQTT packet and no application data; MQTT_CLIENT reports
     TLS_HANDSHAKE_FAILED (8)."""
     broker.start()
@@ -140,7 +140,7 @@ def test_as_rt_02_a_downgraded_handshake_carries_no_credentials(
 def test_tc73_no_private_key_or_password_in_the_runtime_log(
     pki, plant_host, tls_recorder, runtime, broker, subscriber
 ):
-    """TC73 key rows / AC06 b6: with password Mq-pass-184 and a private key as inputs, the runtime
+    """With password Mq-pass-184 and a private key as inputs, the runtime
     log holds neither the password nor any 20 characters of the key body, when the connection
     succeeds and when an invalid broker certificate refuses it."""
     topic = report_topic("tls-cert-ec")

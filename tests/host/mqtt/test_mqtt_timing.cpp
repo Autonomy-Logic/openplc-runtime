@@ -21,7 +21,7 @@ static const uint64_t STEP_MS = 100;
 /** Real time the service gets after each step. */
 static const auto STEP_WAIT = std::chrono::milliseconds(20);
 
-/** Acknowledgement timeout of a subscribe or an unsubscribe (TD25). */
+/** Acknowledgement timeout of a subscribe or an unsubscribe. */
 static const uint64_t ACK_TIMEOUT_MS = 10000;
 
 /** Scans the clients for up to 20 ms of real time with the fake clock still; ends early once `woke` holds. */
@@ -66,7 +66,7 @@ static bool unsubscribed_on(const fake_mqtt::Broker &broker, size_t conn, const 
     return false;
 }
 
-/** TC66 / AC17 b2 (BR55): after a loss the client retries 1, 2, 4, 8 and 16 s, then every 30 s, each counted from the previous failure, and restores its subscription with no program action. */
+/** After a loss the client retries 1, 2, 4, 8 and 16 s, then every 30 s, each counted from the previous failure, and restores its subscription with no program action. */
 static void reconnects_on_the_backoff_schedule_and_restores_subscriptions()
 {
     std::printf("TC66: attempts at +1, +3, +7, +15, +31, +61 and +91 s, then plant/+/cmd receives again\n");
@@ -136,7 +136,7 @@ enum class Ack
     Unsuback
 };
 
-/** TD25: a SUBACK or an UNSUBACK not received by 10 s of fake time ends the request with ACK_TIMEOUT (15); a timed-out subscribe is not restored. */
+/** A SUBACK or an UNSUBACK not received by 10 s of fake time ends the request with ACK_TIMEOUT (15); a timed-out subscribe is not restored. */
 static void missing_ack_ends_with_ack_timeout(Ack ack)
 {
     const bool sub_case = ack == Ack::Suback;
@@ -217,7 +217,7 @@ enum class LossCause
     ProgramDisables
 };
 
-/** TD25: a subscribe and an unsubscribe in flight when the connection drops or MQTT_CLIENT is disabled end with CONNECTION_LOST (19) and are not resent; after a drop the active subscription is restored. */
+/** A subscribe and an unsubscribe in flight when the connection drops or MQTT_CLIENT is disabled end with CONNECTION_LOST (19) and are not resent; after a drop the active subscription is restored. */
 static void in_flight_requests_end_with_connection_lost(LossCause cause)
 {
     const bool drop = cause == LossCause::BrokerDrops;

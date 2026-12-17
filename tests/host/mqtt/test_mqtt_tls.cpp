@@ -148,7 +148,7 @@ enum class UnknownName
     ClientCertEmptyWithKey
 };
 
-/** TC71 row 4 / AC06 b5: a CA_CERT name the certificate list lacks, or a CLIENT_KEY with CLIENT_CERT empty, reports CERT_NAME_UNKNOWN (5) and opens no connection. */
+/** A CA_CERT name the certificate list lacks, or a CLIENT_KEY with CLIENT_CERT empty, reports CERT_NAME_UNKNOWN (5) and opens no connection. */
 static void unknown_certificate_name_sends_nothing(UnknownName input)
 {
     fake_mqtt::Broker broker;
@@ -172,7 +172,7 @@ static void unknown_certificate_name_sends_nothing(UnknownName input)
     release(c);
 }
 
-/** TC72 row 3 / AC06 b3, b5: a CLIENT_KEY that does not match the CLIENT_CERT certificate reports CLIENT_KEY_MISMATCH (6) and opens no connection. */
+/** A CLIENT_KEY that does not match the CLIENT_CERT certificate reports CLIENT_KEY_MISMATCH (6) and opens no connection. */
 static void mismatching_client_key_sends_nothing()
 {
     std::printf("TC72: a mismatching EC P-256 key reports 6 and sends nothing\n");
@@ -189,7 +189,7 @@ static void mismatching_client_key_sends_nothing()
     release(c);
 }
 
-/** TC72 row 4 / AC06 b3, b5: a client certificate with TLS FALSE reports CLIENT_CERT_REQUIRES_TLS (7) and opens no connection. */
+/** A client certificate with TLS FALSE reports CLIENT_CERT_REQUIRES_TLS (7) and opens no connection. */
 static void client_certificate_without_tls_sends_nothing()
 {
     std::printf("TC72: a client certificate with TLS FALSE reports 7 and sends nothing\n");

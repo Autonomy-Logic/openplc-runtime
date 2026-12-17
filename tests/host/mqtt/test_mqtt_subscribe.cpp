@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Autonomy®
 
-// Host test: subscriptions on the network service, driven through the C1 calls
+// Host test: subscriptions on the network service, driven through the calls
 // MQTT_SUBSCRIBE and MQTT_UNSUBSCRIBE make, against a scripted broker on
 // 127.0.0.1 that sends well-formed and malformed packets.
 
@@ -48,7 +48,7 @@ static std::vector<Message> receive(BlockClient &c, uint8_t sub, size_t count)
     return got;
 }
 
-/** TC56 / AC15 b2: a message on plant/line2/cmd reaches the plant/+/cmd subscription once, with its actual topic. */
+/** A message on plant/line2/cmd reaches the plant/+/cmd subscription once, with its actual topic. */
 static void wildcard_subscription_reads_payload_and_actual_topic()
 {
     std::printf("TC56: plant/+/cmd hands over \"start\" from plant/line2/cmd once\n");
@@ -72,7 +72,7 @@ static void wildcard_subscription_reads_payload_and_actual_topic()
     release(c);
 }
 
-/** BR52: + matches one level and # the rest; a topic no active subscription matches reaches no queue. */
+/** + matches one level and # the rest; a topic no active subscription matches reaches no queue. */
 static void only_matching_subscriptions_receive()
 {
     std::printf("matching: + is one level, # is the rest, unmatched topics reach no queue\n");
@@ -138,7 +138,7 @@ enum class ShortBuffer
     Payload
 };
 
-/** SEC03 receive_pop: a message larger than the caller's topic or payload buffer is dropped with -TOO_LONG, and nothing is written past either capacity. */
+/** receive_pop: a message larger than the caller's topic or payload buffer is dropped with -TOO_LONG, and nothing is written past either capacity. */
 static void receive_pop_never_writes_past_the_capacities(ShortBuffer which)
 {
     const bool short_topic = which == ShortBuffer::Topic;
@@ -183,7 +183,7 @@ static void receive_pop_never_writes_past_the_capacities(ShortBuffer which)
     release(c);
 }
 
-/** TC57 row 1 / AC15 b3 (also AS-RT-01's 1,025-byte row): a 1,025-byte payload is refused with TOO_LONG, never stored, and the connection stays open. */
+/** A 1,025-byte payload is refused with TOO_LONG, never stored, and the connection stays open. */
 static void over_long_message_is_refused_never_cut()
 {
     std::printf("TC57: a 1,025-byte message is refused with TOO_LONG; 1,024 bytes still arrive whole\n");
@@ -218,7 +218,7 @@ static void over_long_message_is_refused_never_cut()
     release(c);
 }
 
-/** AC15 b3 (BR46): two 1,025-byte messages in one hold are each reported by one poll (11, OK, 11, OK); a 1,024-byte message then arrives whole. */
+/** Two 1,025-byte messages in one hold are each reported by one poll (11, OK, 11, OK); a 1,024-byte message then arrives whole. */
 static void every_over_long_message_of_a_hold_is_reported_once()
 {
     std::printf("TC57: two 1,025-byte messages in one hold give TOO_LONG, OK, TOO_LONG, OK; 1,024 bytes then arrive\n");
@@ -263,7 +263,7 @@ static void every_over_long_message_of_a_hold_is_reported_once()
     release(c);
 }
 
-/** AC15 b3 (BR46): a 1,025-byte message then 17 short ones before any poll give 11 with LOST_COUNT 1, then OK; m1..m16 are read whole: the overflow does not replace the pending TOO_LONG. */
+/** A 1,025-byte message then 17 short ones before any poll give 11 with LOST_COUNT 1, then OK; m1..m16 are read whole: the overflow does not replace the pending TOO_LONG. */
 static void overflow_keeps_a_pending_too_long()
 {
     std::printf("TC57+TC58: a 1,025-byte message then 17 short ones give TOO_LONG with LOST_COUNT 1, then OK\n");
@@ -312,7 +312,7 @@ enum class LongTopic
     OverTheBuffer
 };
 
-/** AC15 b3 (BR46): a topic over 254 bytes is refused with TOO_LONG, never stored, still acknowledged at QoS 1, and the connection stays open; it reaches the matching subscriptions when it fits the 2,048-byte incoming buffer, every wildcard subscription when it does not, never an exact filter. */
+/** A topic over 254 bytes is refused with TOO_LONG and never stored, still acked at QoS 1, connection open; it reaches matching subscriptions if it fits the 2,048-byte buffer, else every wildcard one, never an exact filter. */
 static void over_long_topic_is_refused_never_dropped_silently(LongTopic size)
 {
     const bool fits = size == LongTopic::FitsTheBuffer;
@@ -362,7 +362,7 @@ static void over_long_topic_is_refused_never_dropped_silently(LongTopic size)
     release(c);
 }
 
-/** TC58 / AC15 b3 (BR46): with no reads, D + 4 messages leave m1..mD queued, 4 lost and QUEUE_OVERFLOW; at QoS 1 each is still acknowledged. */
+/** With no reads, D + 4 messages leave m1..mD queued, 4 lost and QUEUE_OVERFLOW; at QoS 1 each is still acknowledged. */
 static void full_queue_refuses_and_counts(uint8_t qos)
 {
     std::printf("TC58: 20 messages at QoS %u into a queue of 16 leave m1..m16, LOST_COUNT 4, QUEUE_OVERFLOW\n", qos);
@@ -412,7 +412,7 @@ static void full_queue_refuses_and_counts(uint8_t qos)
     release(c);
 }
 
-/** TC65 row 1 / AC17 b1 (BR50): with 16 connections active, the 17th MQTT_CLIENT ends with LIMIT_REACHED and the 16 stay connected. */
+/** With 16 connections active, the 17th MQTT_CLIENT ends with LIMIT_REACHED and the 16 stay connected. */
 static void seventeenth_connection_gets_the_limit_code()
 {
     std::printf("TC65: the 17th connection reports LIMIT_REACHED, the other 16 stay connected\n");
@@ -451,7 +451,7 @@ static void seventeenth_connection_gets_the_limit_code()
         release(*c);
 }
 
-/** TC65 row 2 / AC17 b1 (BR50): with 16 subscriptions active on one connection, the 17th ends with LIMIT_REACHED and the 16 stay subscribed. */
+/** With 16 subscriptions active on one connection, the 17th ends with LIMIT_REACHED and the 16 stay subscribed. */
 static void seventeenth_subscription_gets_the_limit_code()
 {
     std::printf("TC65: the 17th subscription on one connection reports LIMIT_REACHED, the other 16 stay active\n");
@@ -527,7 +527,7 @@ static bool held_by_service(BlockClient &c)
         SERVICE_DEADLINE_MS);
 }
 
-/** AC17 b1: after an unsubscribe ended the subscription, a one-scan disable whose re-enable lands on another slot ends it with CONNECTION_LOST (19) on its old handle, and the same filter subscribes again on the new slot. */
+/** After an unsubscribe ended the subscription, a one-scan disable whose re-enable lands on another slot ends it with CONNECTION_LOST (19) on its old handle, and the same filter subscribes again on the new slot. */
 static void disable_after_unsubscribe_ends_the_old_handle_with_connection_lost()
 {
     std::printf("unsubscribe then disable: the old handle answers CONNECTION_LOST once its slot closes, even on "
@@ -613,7 +613,7 @@ static bool unsubscribed_on(const fake_mqtt::Broker &broker, const std::string &
     return false;
 }
 
-/** AC15 b3 / AC14 b3 (BR46): a 255-byte TOPIC_FILTER is refused with TOO_LONG (11) at once and never sent; a 254-byte one is accepted and sent whole. */
+/** A 255-byte TOPIC_FILTER is refused with TOO_LONG (11) at once and never sent; a 254-byte one is accepted and sent whole. */
 static void over_long_filter_is_refused_never_sent(FilterCall call)
 {
     const bool sub_call = call == FilterCall::Subscribe;
@@ -701,7 +701,7 @@ static std::vector<uint8_t> malformed_bytes(Malformed kind, const char **name)
     return {};
 }
 
-/** AS-RT-01 / SEC03: each malformed packet from the broker closes the connection with PROTOCOL_VIOLATION and queues nothing; the sanitizer run reports no error. Row 1 is a PUBLISH 10 bytes short followed by the broker's half-close (FIN mid-packet). */
+/** Each malformed packet from the broker closes the connection with PROTOCOL_VIOLATION and queues nothing; the sanitizer run reports no error. Row 1 is a PUBLISH 10 bytes short followed by the broker's half-close (FIN mid-packet). */
 static void malformed_packet_closes_with_protocol_violation(Malformed kind)
 {
     const char *name = "";

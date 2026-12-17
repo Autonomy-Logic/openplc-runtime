@@ -14,7 +14,7 @@ __attribute__((weak)) const openplc_project_cert openplc_project_certs[1] = {{NU
 /** Weak certificate count of 0, overridden with the generated table's count. */
 __attribute__((weak)) const size_t openplc_project_certs_count = 0;
 
-/** Operations plc_main bound with openplc_mqtt_bind; NULL while unbound, and every C1 call then
+/** Operations plc_main bound with openplc_mqtt_bind; NULL while unbound, and every call then
  * answers NOT_SUPPORTED_ON_TARGET. */
 static _Atomic(const openplc_mqtt_ops *) g_ops = NULL;
 
