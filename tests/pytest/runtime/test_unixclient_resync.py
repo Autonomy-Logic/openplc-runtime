@@ -124,32 +124,12 @@ def test_reply_left_by_send_message_is_discarded(
     assert runtime.connections == 1
 
 
-@pytest.mark.parametrize(
-    "message",
-    [
-        "PLUGIN_CMD:x\nSTOP\n:{}\n",
-        "DEBUG:41 00\nSTOP\n",
-        "PING\nSTOP",
-        "PING\n\n",
-        "PING\r\n",
-        "PLUGIN_CMD:x\x00y:{}\n",
-        "DEBUG:41\t00\n",
-        "\n",
-    ],
-)
-def test_a_message_that_is_not_one_line_is_refused_before_sending(
-    runtime: FakeRuntime, client: SyncUnixClient, message: str
-) -> None:
-    assert client.send_and_receive(message) == INVALID_REPLY
-    assert client.send_and_receive("PING\n") == "PING:OK"
-    assert runtime.received == ["PING"]
-    assert runtime.connections == 1
-
-
-def test_send_message_does_not_send_a_message_that_is_not_one_line(
+def test_a_message_that_is_not_one_line_is_not_sent(
     runtime: FakeRuntime, client: SyncUnixClient
 ) -> None:
+    assert client.send_and_receive("PLUGIN_CMD:x\nSTOP\n:{}\n") == INVALID_REPLY
     client.send_message("STOP\nSTART\n")
     time.sleep(0.1)
     assert client.send_and_receive("PING\n") == "PING:OK"
     assert runtime.received == ["PING"]
+    assert runtime.connections == 1

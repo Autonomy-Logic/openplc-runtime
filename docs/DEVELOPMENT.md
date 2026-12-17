@@ -490,7 +490,7 @@ The web server and PLC runtime communicate via Unix domain sockets:
 - Commands: START, STOP, STATUS, PING, STATS, DEBUG:<hex>, PLUGIN_CMD:<plugin>:<json>
 - One command per line: the web server sends no command that holds a control character other than its final
   newline (`webserver/unixclient.py`), and builds `<plugin>` and `<hex>` only from values that pass
-  `webserver/socket_fields.py` (plugin name `[A-Za-z0-9_-]{1,63}`, hex bytes separated by one space)
+  `webserver/socket_fields.py` (plugin name `[A-Za-z0-9_-][A-Za-z0-9._-]{0,62}`, hex bytes separated by one space)
 
 **Log Socket:** `/run/runtime/log_runtime.socket`
 - Asynchronous log streaming

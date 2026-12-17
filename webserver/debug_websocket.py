@@ -281,7 +281,6 @@ def init_debug_websocket(app, unix_client_instance):
                 emit("debug_response", {"success": False, "error": "Unauthorized"})
                 return
 
-            # Checked before the license handler and the unix socket: both take hex bytes only.
             if not is_debug_command(command_hex):
                 logger.warning("Debug command rejected, not space-separated hex bytes")
                 emit("debug_response", {"success": False, "error": "Invalid command format"})

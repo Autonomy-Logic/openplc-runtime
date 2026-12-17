@@ -11,14 +11,18 @@ import re
 from typing import Final
 
 # Longest name the runtime stores: MAX_PLUGIN_NAME_LEN - 1 in core/src/drivers/plugin_config.h.
-PLUGIN_NAME_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-]{1,63}")
+PLUGIN_NAME_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,62}")
 DEBUG_COMMAND_RE: Final[re.Pattern[str]] = re.compile(r"[0-9A-Fa-f]{2}(?: [0-9A-Fa-f]{2})*")
 
 _DELETE: Final[str] = "\x7f"
 
 
 def is_plugin_name(value: object) -> bool:
-    """Whether ``value`` is a plugin name: 1 to 63 ASCII letters, digits, underscores or hyphens."""
+    """Whether ``value`` is a plugin name.
+
+    A name is 1 to 63 ASCII letters, digits, underscores, hyphens or dots, and does not start with
+    a dot.
+    """
     return isinstance(value, str) and PLUGIN_NAME_RE.fullmatch(value) is not None
 
 

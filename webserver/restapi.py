@@ -1312,7 +1312,7 @@ def restapi_plc_post(command):
                 - FAILED
               description: Current compilation status
       400:
-        description: plugin-command with a plugin name outside [A-Za-z0-9_-]{1,63}
+        description: plugin-command with a plugin name outside [A-Za-z0-9_-][A-Za-z0-9._-]{0,62}
       413:
         description: Body larger than the limit (236 MiB for upload-file, 1 MiB otherwise)
       500:
