@@ -5,9 +5,9 @@ import base64
 import json
 import os
 import threading
-from typing import Callable, ClassVar, Optional
+from typing import Callable, ClassVar, Final, Optional
 
-from flask import Blueprint, Flask, current_app, jsonify, request
+from flask import Blueprint, Flask, Response, current_app, jsonify, request
 from flask_jwt_extended import (
     JWTManager,
     create_access_token,
@@ -19,6 +19,7 @@ from flask_jwt_extended import (
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import webserver.config
@@ -36,6 +37,7 @@ from webserver.access import (
 )
 from webserver.database import db
 from webserver.logger import get_logger
+from webserver.plcapp_management import MAX_FILE_SIZE
 from webserver.version import MIN_EDITOR_VERSION, RUNTIME_VERSION
 
 logger, buffer = get_logger("logger", use_buffer=True)
@@ -53,6 +55,21 @@ if env == "production":
     app_restapi.config.from_object(webserver.config.ProdConfig)
 else:
     app_restapi.config.from_object(webserver.config.DevConfig)
+
+# Body cap for every route of the served app, unauthenticated ones included.
+# The program upload raises it for itself after its auth and role checks.
+GENERAL_MAX_CONTENT_LENGTH: Final[int] = 1 * 1024 * 1024
+UPLOAD_MAX_CONTENT_LENGTH: Final[int] = (
+    MAX_FILE_SIZE + project_snapshot.MAX_SNAPSHOT_BYTES + (8 * 1024 * 1024)
+)
+app_restapi.config["MAX_CONTENT_LENGTH"] = GENERAL_MAX_CONTENT_LENGTH
+
+
+@app_restapi.errorhandler(RequestEntityTooLarge)
+def _body_too_large(_error: RequestEntityTooLarge) -> tuple[Response, int]:
+    """Answer an over-limit request body as JSON, like every other refusal."""
+    return jsonify({"error": "Request body is too large"}), 413
+
 
 restapi_bp = Blueprint("restapi_blueprint", __name__)
 _handler_callback_get: Optional[Callable[[str, dict], dict]] = None
@@ -1294,6 +1311,8 @@ def restapi_plc_post(command):
                 - SUCCESS
                 - FAILED
               description: Current compilation status
+      413:
+        description: Body larger than the limit (236 MiB for upload-file, 1 MiB otherwise)
       500:
         description: No handler registered or execution error
     """
@@ -1303,10 +1322,15 @@ def restapi_plc_post(command):
     if _handler_callback_post is None:
         return jsonify({"error": "No handler registered"}), 500
 
+    if command == "upload-file":
+        request.max_content_length = UPLOAD_MAX_CONTENT_LENGTH
+
     try:
         data = request.get_json(silent=True) or {}
         result = _handler_callback_post(command, data)
         return jsonify(result), 200
+    except HTTPException:
+        raise
     except Exception as e:
         # logger.error("Error in restapi_plc_post: %s", e)
         return jsonify({"error": str(e)}), 500
