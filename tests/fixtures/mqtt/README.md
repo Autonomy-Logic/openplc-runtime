@@ -60,4 +60,12 @@ This is `openplc-cli compile <project> --target "OpenPLC Runtime v4"`, run from 
 `openplc-cli` shim runs the released editor, which may not have the MQTT library yet. `build:cli:dev` also writes
 `python-worker.js` and `simulator-worker.js` into the editor worktree; delete them afterwards.
 
+Generated with: the committed `src/` folders were last regenerated in runtime commit b0aa14f (2026-12-11), from
+editor commit 6f2f5ef09 with its CLI built with Node 22.23.5 (`npm run build:cli:dev`), and STruC++ 1.0.0 built
+locally from STruCpp commit cf6dee2, not a published release (package SHA-256
+a1a1d4dd90ad3876b8852c0fc8e3f4d5c0452dd31751a4469dc6443a11e42c61).
+
+The 22 `src/strucpp_runtime` folders are identical copies of the STruC++ runtime headers the CLI writes into each
+build.
+
 Never commit `build/`.

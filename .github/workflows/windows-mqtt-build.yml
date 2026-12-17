@@ -9,6 +9,16 @@ on:
       - 'core/src/plc_app/include/openplc_mqtt.h'
       - 'CMakeLists.txt'
       - 'scripts/Makefile.strucpp'
+      - 'core/src/CMakeLists.txt'
+      - '.github/workflows/windows-mqtt-build.yml'
+      - 'tests/fixtures/mqtt/publish/**'
+      - 'scripts/compile.sh'
+      - 'core/src/plc_app/include/openplc_mqtt_bind.h'
+      - 'core/src/plc_app/image_tables.cpp'
+      - 'core/src/plc_app/image_tables.h'
+      - 'core/src/plc_app/plc_state_manager.cpp'
+      - 'core/src/plc_app/plc_main.c'
+      - 'core/src/plc_app/task_policy.h'
 
 permissions:
   contents: read
