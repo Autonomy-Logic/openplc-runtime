@@ -40,6 +40,10 @@ def set_channel_security_mode(mode: Optional["ua.MessageSecurityMode"]) -> None:
 def channel_is_signed() -> bool:
     """True only when the current channel is signed or signed-and-encrypted.
 
+    A client certificate proves possession of its private key only on a signed
+    channel; on a None channel the presented certificate is unauthenticated and
+    must not be accepted as a user identity.
+
     Fail-closed: an unknown mode (never recorded) counts as not signed.
     """
     return _channel_security_mode.get() in _SIGNED_MODES
@@ -417,6 +421,9 @@ class OpenPLCUserManager(UserManager):
 
         Rate limiting is applied to prevent brute-force attacks. After too many
         failed attempts, the user/identifier is locked out for a configurable period.
+        A certificate sign-in refused only because the channel is not signed is not
+        counted as a failed attempt, so a None-channel client cannot lock out the
+        certificate identity.
 
         Args:
             iserver: The internal server object (passed by asyncua)
@@ -462,14 +469,12 @@ class OpenPLCUserManager(UserManager):
         # Authenticate based on method
         user = None
         openplc_role = None
+        channel_refused = False
 
         if auth_method == "Username" and username and password:
             user, openplc_role = self._authenticate_password(username, password)
 
         elif auth_method == "Certificate" and certificate:
-            # Certificate identity is proof of possession only on a signed
-            # channel; on a None channel the presented certificate is
-            # unauthenticated, so refuse it.
             if not channel_is_signed():
                 log_warn(
                     "Certificate sign-in refused: the secure channel is not signed "
@@ -477,6 +482,7 @@ class OpenPLCUserManager(UserManager):
                     "identity only on a Sign or SignAndEncrypt channel."
                 )
                 user, openplc_role = None, None
+                channel_refused = True
             else:
                 user, openplc_role = self._authenticate_certificate(certificate)
 
@@ -484,7 +490,7 @@ class OpenPLCUserManager(UserManager):
             user, openplc_role = self._authenticate_anonymous(profile)
 
         # Record attempt result for rate limiting (skip anonymous)
-        if auth_method != "Anonymous" and rate_limit_id:
+        if auth_method != "Anonymous" and rate_limit_id and not channel_refused:
             self.rate_limiter.record_attempt(rate_limit_id, success=(user is not None))
 
         if user:

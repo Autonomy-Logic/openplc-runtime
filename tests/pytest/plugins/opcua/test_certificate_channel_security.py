@@ -183,6 +183,25 @@ def test_certificate_identity_accepted_on_signed_channel(cert_manager, mode):
     assert user.openplc_role == "engineer"
 
 
+def test_none_channel_refusal_does_not_lock_out_certificate_identity(cert_manager):
+    """A None-channel attacker holding only the public certificate must not be able
+    to lock the real key holder out: channel-mode refusals are not counted toward
+    the certificate identity's rate limit."""
+    manager, der = cert_manager
+    identifier = manager._get_rate_limit_identifier(None, der)
+
+    set_channel_security_mode(ua.MessageSecurityMode.None_)
+    for _ in range(manager.rate_limiter.config.max_attempts + 1):
+        assert manager.get_user(None, certificate=der) is None
+
+    assert manager.rate_limiter.is_locked_out(identifier) is False
+
+    set_channel_security_mode(ua.MessageSecurityMode.SignAndEncrypt)
+    user = manager.get_user(None, certificate=der)
+    assert user is not None
+    assert user.openplc_role == "engineer"
+
+
 # ---------------------------------------------------------------------------
 # Channel-mode recording guard: the wrap must fail loud, not silently, if the
 # asyncua internals it depends on change
