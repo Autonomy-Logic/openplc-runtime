@@ -59,6 +59,7 @@ from webserver.restapi import (
     restapi_bp,
 )
 from webserver.runtimemanager import RuntimeManager
+from webserver.socket_fields import is_plugin_name
 from webserver.zip_entry import EntryTooLargeError, read_entry_bounded
 
 logger, _ = get_logger("logger", use_buffer=True)
@@ -562,6 +563,9 @@ def handle_plugin_command(data: dict) -> dict:
 
     if not plugin_name or not command:
         return {"error": "Missing 'plugin' or 'command'"}
+    if not is_plugin_name(plugin_name):
+        logger.warning("Refused plugin command: invalid plugin name")
+        flask.abort(flask.make_response(flask.jsonify({"error": "Invalid plugin name"}), 400))
 
     command_json = json.dumps({"command": command, "params": params})
     return runtime_manager.send_plugin_command(plugin_name, command_json)

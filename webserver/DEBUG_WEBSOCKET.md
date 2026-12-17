@@ -71,7 +71,10 @@ Send debug command to the runtime.
 }
 ```
 
-Where `command` is a hex string representing the debug command bytes (same format as Arduino/Modbus implementation).
+Where `command` is a hex string representing the debug command bytes (same format as Arduino/Modbus implementation):
+two hex digits per byte, bytes separated by one space, with no leading or trailing space. Any other value
+(a non-string, another separator, a line break) is refused with the error `Invalid command format` and is not
+forwarded to the runtime.
 
 **Response Event:** `debug_response`
 

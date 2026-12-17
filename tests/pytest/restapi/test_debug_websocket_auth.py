@@ -422,3 +422,63 @@ def test_a_debug_read_too_long_for_the_core_asks_for_fewer_variables(socketio, a
         "success": False,
         "error": "Debug command too long; request fewer variables",
     }
+
+
+# --- the command is hex bytes, nothing else ------------------------------
+
+INVALID_DEBUG_COMMANDS = [
+    "41 00\nSTOP",
+    "41 00\nSTART\n",
+    "41 00\nPLUGIN_CMD:ethercat:{}",
+    "48\nSTOP",
+    "41 00\n",
+    "41 00\r\n45",
+    "41\x0000",
+    "41 00 ",
+    " 41 00",
+    "41  00",
+    "410000",
+    "41 0",
+    "41 zz",
+    "STOP",
+    41,
+    ["41", "00"],
+    {"hex": "41 00"},
+]
+
+
+@pytest.mark.parametrize("command", INVALID_DEBUG_COMMANDS)
+def test_a_command_that_is_not_hex_bytes_is_refused_and_nothing_is_sent(
+    socketio, app, admin_token, anchor, monkeypatch, command
+):
+    license_calls = []
+    monkeypatch.setattr(dws, "handle_license_command", license_calls.append)
+    ws = _connect(socketio, app, admin_token)
+
+    response = _command(ws, command)
+
+    assert response == {"success": False, "error": "Invalid command format"}
+    assert dws._unix_client.sent == []
+    assert license_calls == []
+
+
+@pytest.mark.parametrize("command", ["41 00 00", "45 DE AD 00 00", "41 de ad", "44"])
+def test_a_hex_command_reaches_the_core_as_one_line(socketio, app, admin_token, command):
+    ws = _connect(socketio, app, admin_token)
+
+    response = _command(ws, command)
+
+    assert response["success"] is True
+    assert dws._unix_client.sent == [f"DEBUG:{command}\n"]
+
+
+def test_an_invalid_command_is_refused_only_after_the_token_check(
+    socketio, app, client, admin_token
+):
+    ws = _connect(socketio, app, admin_token)
+    assert client.post("/api/logout", headers=auth(admin_token)).status_code == 200
+
+    response = _command(ws, "41 00\nSTOP")
+
+    assert response == {"success": False, "error": "Unauthorized"}
+    assert dws._unix_client.sent == []

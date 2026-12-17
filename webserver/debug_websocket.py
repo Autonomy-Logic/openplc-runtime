@@ -24,6 +24,7 @@ from webserver.logger import get_logger
 # Share restapi's JWT manager (blacklist + subject lookup) by importing its
 # callbacks. One-way: restapi never imports this module.
 from webserver.restapi import check_if_token_revoked, user_lookup_callback
+from webserver.socket_fields import is_debug_command
 from webserver.unixclient import TOO_LONG_REPLY
 from webserver.vpp_license_debug import handle_license_command
 
@@ -278,6 +279,12 @@ def init_debug_websocket(app, unix_client_instance):
             # not catch that.
             if not _reverify_session_token():
                 emit("debug_response", {"success": False, "error": "Unauthorized"})
+                return
+
+            # Checked before the license handler and the unix socket: both take hex bytes only.
+            if not is_debug_command(command_hex):
+                logger.warning("Debug command rejected, not space-separated hex bytes")
+                emit("debug_response", {"success": False, "error": "Invalid command format"})
                 return
 
             # License FCs (0x48/0x49/0x4A) are open to any authenticated role.
