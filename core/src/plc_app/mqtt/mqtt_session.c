@@ -122,6 +122,7 @@ int mqtt_session_init(mqtt_connection *c, uint8_t number)
     {
         atomic_init(&c->jobs[i].state, MQTT_JOB_FREE);
         atomic_init(&c->jobs[i].handle, 0);
+        atomic_init(&c->jobs[i].read_handle, 0);
         atomic_init(&c->jobs[i].error_code, OPENPLC_MQTT_ERR_OK);
     }
     mqtt_subs_init(c);
@@ -207,15 +208,21 @@ static bool queue_control(mqtt_connection *c, MQTTStatus_t (*serialize)(const MQ
     return true;
 }
 
+void mqtt_session_discard_output(mqtt_connection *c)
+{
+    netsvc_secure_zero(c->out, sizeof c->out);
+    c->out_head          = 0;
+    c->out_tail          = 0;
+    c->out_flushed_total = c->out_queued_total;
+}
+
 /** Closes the socket and drops buffered bytes, wiping them. */
 static void drop_socket(mqtt_connection *c)
 {
     if (netsvc_conn_is_open(&c->conn))
         c->conn.transport->close(&c->conn);
-    netsvc_secure_zero(c->out, sizeof c->out);
+    mqtt_session_discard_output(c);
     netsvc_secure_zero(c->in, c->in_len);
-    c->out_head     = 0;
-    c->out_tail     = 0;
     c->in_len       = 0;
     c->in_skip      = 0;
     c->in_skip_id   = false;

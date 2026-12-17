@@ -68,6 +68,13 @@ extern "C"
      * called again with `hold` false.
      */
     void mqtt_service_test_hold_slot(uint8_t slot, bool hold);
+
+    /**
+     * Test builds only: `hook` runs on the calling thread, with the slot number, each time a block
+     * call holds a slot lock it took with a try-lock (claim_slot, client_poll, receive_pop); NULL
+     * removes it.
+     */
+    void mqtt_service_test_on_block_lock(void (*hook)(uint8_t slot));
 #endif
 
 #ifdef __cplusplus

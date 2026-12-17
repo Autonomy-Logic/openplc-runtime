@@ -140,11 +140,13 @@ typedef enum mqtt_phase
  * One publish or unsubscribe job, its filter in `topic`. A PLC task claims it
  * with a compare-and-swap, fills it and queues it; the service ends it DONE or
  * FAILED. The handle changes on every claim, so a stale handle never reads it.
+ * `read_handle` is the handle whose end job_poll returned, 0 when none.
  */
 typedef struct mqtt_job
 {
     _Atomic int state;
     _Atomic uint16_t handle;
+    _Atomic uint16_t read_handle;
     _Atomic int error_code;
     uint8_t kind;
     uint16_t generation;
@@ -282,6 +284,13 @@ int mqtt_session_poll_fd(const mqtt_connection *c, short *events);
 /** Service thread, under the slot lock: advances an ACTIVE connection with the events its socket
  * got. */
 void mqtt_session_step(mqtt_connection *c, short revents, uint64_t now_ms);
+
+/**
+ * Under the slot lock: empties the outgoing buffer, wiping it, and counts its
+ * unsent bytes as flushed, so a later job's flush mark measures only bytes
+ * queued after this call.
+ */
+void mqtt_session_discard_output(mqtt_connection *c);
 
 /**
  * Under the slot lock, from the service thread or the stop path: sends

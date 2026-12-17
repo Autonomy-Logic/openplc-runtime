@@ -4,6 +4,7 @@
 #include "mqtt_service.h"
 
 #include <pthread.h>
+#include <signal.h>
 #include <string.h>
 #include <time.h>
 
@@ -12,6 +13,7 @@
 #include "netsvc/netsvc_clock.h"
 #include "netsvc/netsvc_host.h"
 #include "netsvc/netsvc_text.h"
+#include "task_policy.h"
 #include "utils/log.h"
 
 /** Every connection slot, allocated before any program runs; slot number n is g_conns[n - 1]. */
@@ -32,7 +34,44 @@ static pthread_once_t g_init_once = PTHREAD_ONCE_INIT;
 #ifdef OPENPLC_MQTT_TEST_HOOKS
 /** Slot the service thread is told to stay inside, 0 for none; test builds only. */
 static _Atomic int g_hold_slot;
+
+/** Function a test runs while a block call holds a slot lock it took with a try-lock. */
+typedef void (*block_lock_hook)(uint8_t slot);
+
+/** The installed block-lock hook, NULL for none; test builds only. */
+static _Atomic(block_lock_hook) g_block_lock_hook;
 #endif
+
+/** Runs the test builds' block-lock hook, if one is installed, while a block call holds `c`'s lock.
+ */
+static void block_lock_taken(const mqtt_connection *c)
+{
+#ifdef OPENPLC_MQTT_TEST_HOOKS
+    block_lock_hook hook = atomic_load_explicit(&g_block_lock_hook, memory_order_acquire);
+    if (hook != NULL)
+        hook(c->number);
+#else
+    (void)c;
+#endif
+}
+
+/** Blocks PLC_TASK_ABORT_SIGNAL in the calling thread and saves its previous mask in `old`; false
+ * when the mask was not changed. */
+static bool abort_signal_block(sigset_t *old)
+{
+    sigset_t abort_set;
+    sigemptyset(&abort_set);
+    sigaddset(&abort_set, PLC_TASK_ABORT_SIGNAL);
+    return pthread_sigmask(SIG_BLOCK, &abort_set, old) == 0;
+}
+
+/** Restores the mask abort_signal_block saved when it changed it; an abort raised meanwhile is
+ * delivered here. */
+static void abort_signal_restore(bool blocked, const sigset_t *old)
+{
+    if (blocked)
+        pthread_sigmask(SIG_SETMASK, old, NULL);
+}
 
 /** Creates every slot's lock and resets its state; runs once per process. */
 static void init_slots(void)
@@ -223,17 +262,17 @@ static openplc_mqtt_err claim_slot(uint8_t *slot, const openplc_mqtt_client_conf
         st->busy = true;
         return OPENPLC_MQTT_ERR_OK;
     }
+    block_lock_taken(c);
 
     reset_jobs(c);
     mqtt_subs_reset(c);
     c->config_error = snapshot_config(&c->cfg, cfg);
     c->phase =
         c->config_error == OPENPLC_MQTT_ERR_OK ? MQTT_PHASE_WAIT_RETRY : MQTT_PHASE_CONFIG_ERROR;
-    c->fresh           = true;
-    c->retry_at_ms     = 0;
-    c->retry_count     = 0;
-    c->out_head        = 0;
-    c->out_tail        = 0;
+    c->fresh       = true;
+    c->retry_at_ms = 0;
+    c->retry_count = 0;
+    mqtt_session_discard_output(c);
     c->in_len          = 0;
     c->ping_pending    = false;
     c->logged_error    = OPENPLC_MQTT_ERR_OK;
@@ -283,6 +322,7 @@ static openplc_mqtt_err svc_client_poll(uint8_t *slot, const openplc_mqtt_client
         st->busy = true;
         return status_result(st);
     }
+    block_lock_taken(c);
     if (!enable)
     {
         atomic_store_explicit(&c->state, MQTT_SLOT_CLOSING, memory_order_release);
@@ -295,7 +335,15 @@ static openplc_mqtt_err svc_client_poll(uint8_t *slot, const openplc_mqtt_client
     return status_result(st);
 }
 
-/** Claims a free job, or the job that ended longest ago; NULL when every job is in flight. */
+/** True when job_poll returned the end of the job's current use. */
+static bool job_end_read(mqtt_job *j)
+{
+    uint16_t handle = atomic_load_explicit(&j->handle, memory_order_acquire);
+    return handle != 0 && atomic_load_explicit(&j->read_handle, memory_order_acquire) == handle;
+}
+
+/** Claims a free job, else the finished job that ended longest ago among those whose end was read,
+ * else the one that ended longest ago; NULL when every job is in flight. */
 static mqtt_job *claim_job(mqtt_connection *c, size_t *index_out)
 {
     for (size_t i = 0; i < MQTT_JOBS_PER_CONNECTION; ++i)
@@ -313,17 +361,21 @@ static mqtt_job *claim_job(mqtt_connection *c, size_t *index_out)
         size_t best      = MQTT_JOBS_PER_CONNECTION;
         int best_state   = MQTT_JOB_FREE;
         uint32_t best_at = 0;
+        bool best_read   = false;
         for (size_t i = 0; i < MQTT_JOBS_PER_CONNECTION; ++i)
         {
             int s = atomic_load_explicit(&c->jobs[i].state, memory_order_acquire);
             if (s != MQTT_JOB_DONE && s != MQTT_JOB_FAILED)
                 continue;
             uint32_t at = c->jobs[i].finished_seq;
-            if (best == MQTT_JOBS_PER_CONNECTION || (int32_t)(at - best_at) < 0)
+            bool read   = job_end_read(&c->jobs[i]);
+            if (best == MQTT_JOBS_PER_CONNECTION || (read && !best_read) ||
+                (read == best_read && (int32_t)(at - best_at) < 0))
             {
                 best       = i;
                 best_state = s;
                 best_at    = at;
+                best_read  = read;
             }
         }
         if (best == MQTT_JOBS_PER_CONNECTION)
@@ -369,6 +421,7 @@ static openplc_mqtt_err start_job(uint8_t slot, mqtt_job_kind kind, const char *
         return OPENPLC_MQTT_ERR_LIMIT_REACHED;
 
     atomic_store_explicit(&j->handle, 0, memory_order_release);
+    atomic_store_explicit(&j->read_handle, 0, memory_order_release);
     j->generation = (uint16_t)((j->generation + 1u) & ((1u << (16 - MQTT_JOB_INDEX_BITS)) - 1u));
     if (j->generation == 0)
         j->generation = 1;
@@ -453,6 +506,8 @@ static openplc_mqtt_err svc_job_poll(uint8_t slot, uint16_t job, openplc_mqtt_jo
     default:
         break;
     }
+    if (state == MQTT_JOB_DONE || state == MQTT_JOB_FAILED)
+        atomic_store_explicit(&j->read_handle, job, memory_order_release);
     if (!st->error)
         st->error_code = OPENPLC_MQTT_ERR_OK;
     return st->error ? st->error_code : OPENPLC_MQTT_ERR_OK;
@@ -624,6 +679,7 @@ static int svc_receive_pop(uint8_t slot, uint8_t sub, char *topic, size_t topic_
     mqtt_connection *c = slot_conn(slot);
     if (c == NULL || !netsvc_slot_try_enter(&c->lock))
         return 0;
+    block_lock_taken(c);
 
     mqtt_subscription *s = sub_entry(c, sub);
     int state            = atomic_load_explicit(&s->state, memory_order_acquire);
@@ -653,15 +709,96 @@ static int svc_receive_pop(uint8_t slot, uint8_t sub, char *topic, size_t topic_
     return result;
 }
 
-/** The operations bound into programs. */
+/** client_poll with PLC_TASK_ABORT_SIGNAL blocked from entry to return. */
+static openplc_mqtt_err masked_client_poll(uint8_t *slot, const openplc_mqtt_client_config *cfg,
+                                           bool enable, openplc_mqtt_client_status *st)
+{
+    sigset_t old;
+    bool blocked            = abort_signal_block(&old);
+    openplc_mqtt_err result = svc_client_poll(slot, cfg, enable, st);
+    abort_signal_restore(blocked, &old);
+    return result;
+}
+
+/** publish_start with PLC_TASK_ABORT_SIGNAL blocked from entry to return. */
+static openplc_mqtt_err masked_publish_start(uint8_t slot, const char *topic, size_t topic_len,
+                                             const uint8_t *payload, size_t payload_len,
+                                             uint8_t qos, bool retain, uint16_t *job_out)
+{
+    sigset_t old;
+    bool blocked = abort_signal_block(&old);
+    openplc_mqtt_err result =
+        svc_publish_start(slot, topic, topic_len, payload, payload_len, qos, retain, job_out);
+    abort_signal_restore(blocked, &old);
+    return result;
+}
+
+/** subscribe_start with PLC_TASK_ABORT_SIGNAL blocked from entry to return. */
+static openplc_mqtt_err masked_subscribe_start(uint8_t slot, const char *filter, size_t filter_len,
+                                               uint8_t qos, uint8_t *sub_out)
+{
+    sigset_t old;
+    bool blocked            = abort_signal_block(&old);
+    openplc_mqtt_err result = svc_subscribe_start(slot, filter, filter_len, qos, sub_out);
+    abort_signal_restore(blocked, &old);
+    return result;
+}
+
+/** unsubscribe_start with PLC_TASK_ABORT_SIGNAL blocked from entry to return. */
+static openplc_mqtt_err masked_unsubscribe_start(uint8_t slot, const char *filter,
+                                                 size_t filter_len, uint16_t *job_out)
+{
+    sigset_t old;
+    bool blocked            = abort_signal_block(&old);
+    openplc_mqtt_err result = svc_unsubscribe_start(slot, filter, filter_len, job_out);
+    abort_signal_restore(blocked, &old);
+    return result;
+}
+
+/** job_poll with PLC_TASK_ABORT_SIGNAL blocked from entry to return. */
+static openplc_mqtt_err masked_job_poll(uint8_t slot, uint16_t job, openplc_mqtt_job_status *st)
+{
+    sigset_t old;
+    bool blocked            = abort_signal_block(&old);
+    openplc_mqtt_err result = svc_job_poll(slot, job, st);
+    abort_signal_restore(blocked, &old);
+    return result;
+}
+
+/** subscription_poll with PLC_TASK_ABORT_SIGNAL blocked from entry to return. */
+static openplc_mqtt_err masked_subscription_poll(uint8_t slot, uint8_t sub,
+                                                 openplc_mqtt_subscription_status *st)
+{
+    sigset_t old;
+    bool blocked            = abort_signal_block(&old);
+    openplc_mqtt_err result = svc_subscription_poll(slot, sub, st);
+    abort_signal_restore(blocked, &old);
+    return result;
+}
+
+/** receive_pop with PLC_TASK_ABORT_SIGNAL blocked from entry to return. */
+static int masked_receive_pop(uint8_t slot, uint8_t sub, char *topic, size_t topic_cap,
+                              size_t *topic_len_out, uint8_t *payload, size_t payload_cap,
+                              size_t *payload_len_out)
+{
+    sigset_t old;
+    bool blocked = abort_signal_block(&old);
+    int result   = svc_receive_pop(slot, sub, topic, topic_cap, topic_len_out, payload, payload_cap,
+                                   payload_len_out);
+    abort_signal_restore(blocked, &old);
+    return result;
+}
+
+/** The operations bound into programs; each runs with PLC_TASK_ABORT_SIGNAL blocked, so a watchdog
+ * abort lands after the call, never inside a slot lock. */
 static const openplc_mqtt_ops g_ops = {
-    .client_poll       = svc_client_poll,
-    .publish_start     = svc_publish_start,
-    .subscribe_start   = svc_subscribe_start,
-    .unsubscribe_start = svc_unsubscribe_start,
-    .job_poll          = svc_job_poll,
-    .subscription_poll = svc_subscription_poll,
-    .receive_pop       = svc_receive_pop,
+    .client_poll       = masked_client_poll,
+    .publish_start     = masked_publish_start,
+    .subscribe_start   = masked_subscribe_start,
+    .unsubscribe_start = masked_unsubscribe_start,
+    .job_poll          = masked_job_poll,
+    .subscription_poll = masked_subscription_poll,
+    .receive_pop       = masked_receive_pop,
 };
 
 /** Loop step: adds the socket of every connection that waits on one. */
@@ -797,5 +934,10 @@ void mqtt_service_stop(void)
 void mqtt_service_test_hold_slot(uint8_t slot, bool hold)
 {
     atomic_store_explicit(&g_hold_slot, hold ? slot : 0, memory_order_release);
+}
+
+void mqtt_service_test_on_block_lock(void (*hook)(uint8_t slot))
+{
+    atomic_store_explicit(&g_block_lock_hook, hook, memory_order_release);
 }
 #endif

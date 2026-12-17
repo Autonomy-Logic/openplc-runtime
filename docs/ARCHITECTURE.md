@@ -304,8 +304,11 @@ Protocol-neutral parts the MQTT client runs on:
 - Publish: QoS 0 and 1. Not connected answers `NOT_CONNECTED` at once and the message is never sent.
   A QoS 1 publish not acknowledged within 10 s of its start ends with `ACK_TIMEOUT`. A publish still in
   flight when the connection drops, when the program disables the client or when the PLC stops ends
-  with `CONNECTION_LOST` and is not sent again. A finished job stays readable through `job_poll` with
-  its slot until another MQTT_CLIENT takes that slot; a handle of an earlier use then answers
+  with `CONNECTION_LOST` and is not sent again. A finished job stays readable through `job_poll`
+  until its job is taken for a new start: when no job of the connection is free, a start takes the
+  finished job that ended longest ago among those whose end `job_poll` already returned (DONE, or
+  FAILED with its code), and only when none was read, the finished job that ended longest ago; a new
+  MQTT_CLIENT on the slot drops them all. A handle of an earlier use then answers
   `CONNECTION_LOST`. When all 32 jobs of a connection are in flight, `publish_start` answers
   `LIMIT_REACHED`. A publish leaves 16 bytes of the 8 KiB outgoing buffer free, so PINGREQ and
   DISCONNECT always fit; while a broker stops reading, publishes stay busy instead of blocking.
@@ -401,10 +404,14 @@ A block call never waits:
   with a compare-and-swap.
 - `receive_pop` takes the slot lock with a try-lock only; while the service holds the slot it returns 0
   (no message this call) and the message waits for a later call.
+- Each block call into the service runs with `SIGUSR2` (the task abort signal) blocked, from its entry
+  to its return, so a watchdog abort lands after the call, never inside a slot lock: an aborted task
+  never keeps a slot lock, a slot claim half done or a job half filled.
 
 Test builds (`OPENPLC_MQTT_TEST_HOOKS`, defined by `tests/host/run.sh` and never by CMake or
 `Makefile.strucpp`) add `mqtt_service_test_hold_slot`, which keeps the service thread inside one slot's
-step, holding its lock.
+step, holding its lock, and `mqtt_service_test_on_block_lock`, which runs a function on the calling
+thread each time a block call holds a slot lock it took with a try-lock.
 
 ### Thread Priorities
 
@@ -502,8 +509,9 @@ defaults of the constants in `core/src/plc_app/task_policy.h`.
    pushed by a final I/O cycle, and held for 500 ms before plugins stop (a plugin
    that fails to stop latches ERROR, see "A Plugin That Does Not Stop"). Runtime
    code reached from IEC bodies that must not be interrupted (the Python block
-   loader) blocks `SIGUSR2`; user C function blocks are not protected, and an abort
-   landing inside one that holds a C-library lock ends in layer 3.
+   loader and the MQTT block calls) blocks `SIGUSR2`; user C function blocks are
+   not protected, and an abort landing inside one that holds a C-library lock
+   ends in layer 3.
 3. **Process exit (watchdog thread, FIFO 99).** If an aborted task does not exit
    within 2 s, a stop exceeds max(10 x the longest task interval, 10 s) + 30.5 s,
    or the dispatcher has not ticked for max(10 base ticks, 1 s), the runtime calls
