@@ -56,7 +56,7 @@ try:
     from .opcua_endpoints_config import normalize_endpoint_url, suggest_client_endpoints
     from .address_space import AddressSpaceBuilder
     from .synchronization import SynchronizationManager
-    from .user_manager import OpenPLCUserManager
+    from .user_manager import OpenPLCUserManager, set_channel_security_mode
     from .callbacks import PermissionCallbackHandler
     from .opcua_types import VariableNode
 except ImportError:
@@ -65,7 +65,7 @@ except ImportError:
     from opcua_endpoints_config import normalize_endpoint_url, suggest_client_endpoints
     from address_space import AddressSpaceBuilder
     from synchronization import SynchronizationManager
-    from user_manager import OpenPLCUserManager
+    from user_manager import OpenPLCUserManager, set_channel_security_mode
     from callbacks import PermissionCallbackHandler
     from opcua_types import VariableNode
 
@@ -142,6 +142,43 @@ def _stoppable_internal_server(
     if getattr(iserver, "node_mgt_service", None) is None:
         return None
     return iserver
+
+
+def _record_channel_mode_on_create(factory: object) -> bool:
+    """Wrap a SecurityPolicyFactory so opening its channel records the security
+    mode for the user manager. asyncua calls factory.create(peer_cert) once per
+    secure channel, on that connection's task, before the session is activated;
+    the recorded mode is then read in get_user on the same task.
+
+    Returns True when the factory exposed the expected create/mode contract and
+    was wrapped, False when it did not (asyncua internals changed)."""
+    original_create = getattr(factory, "create", None)
+    if not callable(original_create) or not hasattr(factory, "mode"):
+        return False
+    mode = factory.mode
+
+    def create(peer_certificate: Optional[bytes]) -> object:
+        set_channel_security_mode(mode)
+        return original_create(peer_certificate)
+
+    factory.create = create
+    return True
+
+
+class _ChannelModeServer(Server):
+    """asyncua Server that records each secure channel's security mode so the
+    user manager can refuse certificate identity on an unsigned (None) channel."""
+
+    async def _setup_server_nodes(self) -> None:
+        await super()._setup_server_nodes()
+        factories = list(getattr(self, "_policies", None) or [])
+        wrapped = sum(_record_channel_mode_on_create(factory) for factory in factories)
+        if wrapped == 0:
+            log_warn(
+                "OPC UA channel security mode not recorded on any policy factory; "
+                "certificate identity will be refused on every channel (fail-closed). "
+                "asyncua internals may have changed."
+            )
 
 
 class OpcuaServerManager:
@@ -555,8 +592,8 @@ class OpcuaServerManager:
                 "asyncua internals for a stoppable address-space fill not found; "
                 "a stop during the server start-up waits for the fill"
             )
-            return Server(user_manager=self.user_manager)
-        return Server(iserver=iserver, user_manager=self.user_manager)
+            return _ChannelModeServer(user_manager=self.user_manager)
+        return _ChannelModeServer(iserver=iserver, user_manager=self.user_manager)
 
     async def _start_server(self) -> bool:
         """
