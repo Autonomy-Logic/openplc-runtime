@@ -48,7 +48,13 @@ bool TIsoTcpWorker::ExecuteRecv()
 
     if (CanRead(WorkInterval)) // should be Small to avoid time wait during the close
     {
-        isoRecvPDU(&PDU);
+        // An ISO level error (bad TPKT/COTP header, too many fragments, PDU
+        // overflow) leaves LastTcpError=0 : in that case PDU contains only
+        // the header of the rejected telegram followed by the payload of an
+        // older one. It must not be parsed : its length field is not related
+        // to the data in the buffer (and can be up to 64K).
+        if ((isoRecvPDU(&PDU)!=0) && (LastTcpError==0))
+            return false;
         if (LastTcpError==0)
         {
             IsoPeek(&PDU,PduKind);
@@ -373,11 +379,18 @@ word TS7Worker::ReadArea(PResFunReadItem ResItemData, PReqFunReadItem ReqItemPar
 	Size=Multiplier*Elements;   
 	EV.EvSize=Size;
 
-    // The sum of the items must not exceed the PDU size negotiated
-    if (PDURemainder-Size<=0)
+    // The sum of the items must not exceed the PDU size negotiated.
+    // PDURemainder is the room (in bytes) still available for the data of this
+    // item, the caller updates it.
+    // Note : Size is unsigned, the old test (PDURemainder-Size<=0) was done in
+    // unsigned arithmetic and it was true only when the two values were equal,
+    // so any amount of data was copied into the answer buffer.
+    if ((PDURemainder<=0) || (Size>longword(PDURemainder)))
         return RA_SizeOverPDU(ResItemData, EV);
-    else
-        PDURemainder-=Size;
+
+    // An item must contain at least one element
+    if (Size==0)
+        return RA_OutOfRange(ResItemData, EV);
 
     // More then 1 bit is not supported by S7 CPU 
     if ((ReqItemPar->TransportSize==S7WLBit) && (Size>1))
@@ -504,13 +517,19 @@ bool TS7Worker::PerformFunctionRead()
     word ItemSize;
     int ItemsCount, c,
     TotalSize,
-    PDURemainder;
+    PDURemainder, Room;
     TEv EV;
 
-	PDURemainder=FPDULength;
     // Stage 1 : Setup pointers and initial check
 	ReqParams=PReqFunReadParams(pbyte(PDUH_in)+sizeof(TS7ReqHeader));
     ResParams=PResFunReadParams(pbyte(&Answer)+ResHeaderSize23);        // Params after the header
+
+    // The params must contain at least FunRead and ItemsCount
+    if (SwapWord(PDUH_in->ParLen)<2)
+    {
+        DoEvent(evcPDUincoming, evrMalformedPDU, SwapWord(PDUH_in->ParLen), 0, 0, 0);
+        return false;
+    }
 
     // trunk to 20 max items.
     if (ReqParams->ItemsCount>MaxVars)
@@ -518,18 +537,38 @@ bool TS7Worker::PerformFunctionRead()
 
     ItemsCount=ReqParams->ItemsCount;
 
+    // All the items declared must be really present into the telegram
+    if (SwapWord(PDUH_in->ParLen)<2+ItemsCount*int(sizeof(TReqFunReadItem)))
+    {
+        DoEvent(evcPDUincoming, evrMalformedPDU, SwapWord(PDUH_in->ParLen), 0, 0, 0);
+        return false;
+    }
+
+    // Room for the data : the whole answer (header + params + 4 bytes of item
+    // header for each item + data) must fit into the PDU negotiated, which in
+    // turn is never greater than the answer buffer.
+    PDURemainder=FPDULength-ResHeaderSize23-int(sizeof(TResFunReadParams))-4*ItemsCount;
+
     // Stage 2 : gather data
     Offset=sizeof(TResFunReadParams);      // = 2
 
     for (c = 0; c < ItemsCount; c++)
 	{
 		ResData[c]=PResFunReadItem(pbyte(ResParams)+Offset);
-		ItemSize=ReadArea(ResData[c],&ReqParams->Items[c],PDURemainder, EV);
+        // if this is not the last item we must leave the room for the fill byte
+        Room=PDURemainder;
+        if (c<ItemsCount-1)
+            Room--;
+		ItemSize=ReadArea(ResData[c],&ReqParams->Items[c],Room, EV);
 
         // S7 doesn't xfer odd byte amount
         if ((c<ItemsCount-1) && (ItemSize % 2 != 0))
-	      ItemSize++;
-		
+        {
+            ResData[c]->Data[ItemSize]=0; // fill byte
+            ItemSize++;
+        }
+
+        PDURemainder-=ItemSize;
         Offset+=(ItemSize+4);
         // For multiple items we have to create multiple events
         if (ItemsCount>1)

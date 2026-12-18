@@ -88,6 +88,9 @@ ceedling gcov:all
 # needs python3 and the Python 3 dev headers (Python.h, via plugin_driver.h)
 ./tests/host/run.sh
 
+# S7comm plugin and its vendored Snap7 server over a TCP socket, under ASan/UBSan; needs gcc or clang and CMake
+bash tests/host/s7comm/run.sh
+
 # Image: static checks of the Dockerfile and the install.sh default (no Docker); --build also builds the
 # image for the host, checks its layers, then TLS, upload refusals, plugin start and OPC-UA profiles on a
 # running container (needs a docker-container buildx builder, IMAGE_TEST_BUILDER)

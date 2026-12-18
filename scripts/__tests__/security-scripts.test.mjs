@@ -620,6 +620,11 @@ test('report-config: every affected, mitigated and notAffected entry lists its i
     for (const [i, e] of (cfg[g] || []).entries()) assert.ok(Array.isArray(e.ids) && e.ids.length, `${g}[${i}] has no ids`);
   }
 });
+test("report-config: counts.notAffected.n equals the sum of the notAffected entries' count", () => {
+  const cfg = JSON.parse(readFileSync(join(ROOT, 'security', 'report-config.json'), 'utf8'));
+  const expected = cfg.notAffected.reduce((s, e) => s + Number(e.count), 0);
+  assert.equal(cfg.counts.notAffected.n, expected, `counts.notAffected.n is ${cfg.counts.notAffected.n}, the notAffected entries sum to ${expected}`);
+});
 
 // Runs the real scanner when it is available (OSV_SCANNER or osv-scanner on PATH); needs network.
 const osvBin = process.env.OSV_SCANNER || (spawnSync('osv-scanner', ['--version']).status === 0 ? 'osv-scanner' : '');
