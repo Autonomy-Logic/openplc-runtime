@@ -113,7 +113,7 @@ def owns_mode_switch():
 int init(void *args);
 
 // Optional lifecycle functions
-void start_loop(void);  // Called when plugin should start operations
+int start_loop(void);   // Called when plugin should start operations; return 0 on success
 void stop_loop(void);   // Called when plugin should stop operations
 void cleanup(void);     // Called when plugin is being unloaded
 
@@ -593,10 +593,11 @@ def init(runtime_args_capsule):
         return 0;
     }
 
-    void start_loop(void) {
-        if (!plugin_initialized) return;
+    int start_loop(void) {
+        if (!plugin_initialized) return -1;
         printf("Native Plugin: Starting operations\n");
         // Start threads, timers, etc.
+        return 0;  // Any other value: the runtime logs a failed start and skips the plugin
     }
 
     void stop_loop(void) {
