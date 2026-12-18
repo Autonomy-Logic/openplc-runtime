@@ -18,6 +18,7 @@ except ImportError:
     HAS_PSUTIL = False
 
 from webserver.logger import get_logger
+from webserver.socket_fields import is_plugin_name
 from webserver.unixclient import SyncUnixClient
 from webserver.unixserver import UnixLogServer
 
@@ -436,6 +437,9 @@ class RuntimeManager:
 
     def send_plugin_command(self, plugin_name: str, command_json: str, timeout: float = 10.0):
         """Send a command to a plugin via the C runtime unix socket."""
+        if not is_plugin_name(plugin_name):
+            logger.warning("Plugin command not sent: invalid plugin name")
+            return {"error": "Invalid plugin name"}
         try:
             msg = f"PLUGIN_CMD:{plugin_name}:{command_json}\n"
             response = self.runtime_socket.send_and_receive(msg, timeout=timeout)

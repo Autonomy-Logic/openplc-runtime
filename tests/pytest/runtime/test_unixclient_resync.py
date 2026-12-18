@@ -13,7 +13,12 @@ from collections.abc import Iterator
 
 import pytest
 
-from webserver.unixclient import MAX_COMMAND_LENGTH, TOO_LONG_REPLY, SyncUnixClient
+from webserver.unixclient import (
+    INVALID_REPLY,
+    MAX_COMMAND_LENGTH,
+    TOO_LONG_REPLY,
+    SyncUnixClient,
+)
 
 
 class FakeRuntime:
@@ -116,4 +121,15 @@ def test_reply_left_by_send_message_is_discarded(
     client.send_message("STOP\n")
     time.sleep(0.1)
     assert client.send_and_receive("PING\n") == "PING:OK"
+    assert runtime.connections == 1
+
+
+def test_a_message_that_is_not_one_line_is_not_sent(
+    runtime: FakeRuntime, client: SyncUnixClient
+) -> None:
+    assert client.send_and_receive("PLUGIN_CMD:x\nSTOP\n:{}\n") == INVALID_REPLY
+    client.send_message("STOP\nSTART\n")
+    time.sleep(0.1)
+    assert client.send_and_receive("PING\n") == "PING:OK"
+    assert runtime.received == ["PING"]
     assert runtime.connections == 1

@@ -6,6 +6,7 @@ import socket
 from threading import Lock
 from typing import Optional
 from webserver.logger import get_logger
+from webserver.socket_fields import has_control_character
 
 logger, _ = get_logger(use_buffer=True)
 mutex = Lock()
@@ -16,6 +17,14 @@ MAX_COMMAND_LENGTH = 8191
 MAX_REPLY_SIZE = 65536 + 256
 # Reply for a command over MAX_COMMAND_LENGTH; the runtime sends the same for one it receives.
 TOO_LONG_REPLY = "COMMAND:ERROR_TOO_LONG"
+# Reply for a command that is not exactly one line; such a command is never sent.
+INVALID_REPLY = "COMMAND:ERROR_INVALID"
+
+
+def _is_one_line(msg: str) -> bool:
+    """Whether ``msg`` is one non-empty command line: no control character but one final newline."""
+    body = msg[:-1] if msg.endswith("\n") else msg
+    return bool(body) and not has_control_character(body)
 
 
 class SyncUnixClient:
@@ -61,6 +70,9 @@ class SyncUnixClient:
     def send_message(self, msg: str):
         if not self.sock:
             raise RuntimeError("Socket not connected")
+        if not _is_one_line(msg):
+            logger.error("Command of %d characters not sent: it is not one line", len(msg))
+            return
 
         with mutex:
             data = msg.encode()
@@ -118,6 +130,9 @@ class SyncUnixClient:
         """
         if not self.sock:
             raise RuntimeError("Socket not connected")
+        if not _is_one_line(msg):
+            logger.error("Command of %d characters not sent: it is not one line", len(msg))
+            return INVALID_REPLY
 
         data = msg.encode()
         if len(data.rstrip(b"\n")) > MAX_COMMAND_LENGTH:
