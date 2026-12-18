@@ -42,6 +42,8 @@ The PLC runtime is a real-time execution engine that:
 
 The two processes communicate via Unix domain sockets:
 
+Both sockets and the watchdog fault marker are in `/run/runtime` by default. To use another directory, build the core with `-DOPENPLC_RUN_DIR=<dir>`. The webserver still uses `/run/runtime`, so this suits running the core on its own.
+
 ### PLC Runtime Socket
 - **Path:** `/run/runtime/plc_runtime.socket`
 - **Purpose:** Command and control (start, stop, status)

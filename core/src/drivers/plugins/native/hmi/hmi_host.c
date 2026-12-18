@@ -1307,7 +1307,12 @@ static int prepare_socket_dir(void)
         hmi_log(LOG_ERROR, "cannot create %s: %s", HMI_SOCKET_DIR, strerror(errno));
         return -1;
     }
-    const int dfd = open(HMI_SOCKET_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+#ifdef __QNXNTO__
+    const int dflags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC;
+#else
+    const int dflags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#endif
+    const int dfd = open(HMI_SOCKET_DIR, dflags);
     if (dfd < 0)
     {
         hmi_log(LOG_ERROR, "cannot open %s: %s", HMI_SOCKET_DIR, strerror(errno));
@@ -1368,6 +1373,11 @@ static int start_thread(pthread_t *t, void *(*fn)(void *))
     rc = pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
     if (rc == 0)
         rc = pthread_attr_setschedpolicy(&attr, SCHED_OTHER);
+#ifdef __QNXNTO__
+    sp.sched_priority = 10;
+#else
+    sp.sched_priority = sched_get_priority_min(SCHED_OTHER);
+#endif
     if (rc == 0)
         rc = pthread_attr_setschedparam(&attr, &sp);
 #endif
