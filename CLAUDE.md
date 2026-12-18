@@ -87,6 +87,8 @@ ceedling gcov:all
 # Runtime C++ that Ceedling does not reach (tests/host/test_*.cpp listed in its TESTS array, C++17);
 # needs python3 and the Python 3 dev headers (Python.h, via plugin_driver.h)
 ./tests/host/run.sh
+# The same tests under AddressSanitizer and UndefinedBehaviorSanitizer; any report fails the test
+./tests/host/run.sh --sanitize
 
 # S7comm plugin and its vendored Snap7 server over a TCP socket, under ASan/UBSan; needs gcc or clang and CMake
 bash tests/host/s7comm/run.sh

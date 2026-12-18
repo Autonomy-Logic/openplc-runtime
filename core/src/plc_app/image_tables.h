@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "../lib/plc_image_types.h"
+#include "include/openplc_mqtt_bind.h"
 #include "plcapp_manager.h"
 
 #ifdef __cplusplus
@@ -266,6 +267,39 @@ extern "C"
                                                      uint8_t *bit_index);
 
     int symbols_init(PluginManager *pm);
+
+    /**
+     * @brief Set the MQTT operations symbols_init binds into each program.
+     *
+     * Called once at start-up, before any program loads. NULL leaves every
+     * program's MQTT bridge unbound, so its MQTT blocks answer
+     * NOT_SUPPORTED_ON_TARGET.
+     *
+     * @param[in]  ops  The MQTT service's operations, or NULL
+     */
+    void symbols_set_mqtt_ops(const openplc_mqtt_ops *ops);
+
+    /**
+     * @brief Set where symbols_init hands each program's certificate table.
+     *
+     * Called once at start-up, before any program loads, with
+     * mqtt_service_set_project_certs. symbols_init hands it the program's
+     * openplc_project_certs and openplc_project_certs_count, or an empty table
+     * when the program lacks either; symbols_mqtt_unbind hands it an empty table.
+     *
+     * @param[in]  handoff  The receiver of the table, or NULL for none
+     */
+    void symbols_set_mqtt_certs_handoff(void (*handoff)(const openplc_project_cert *table,
+                                                        size_t count));
+
+    /**
+     * @brief Unbind the loaded program's MQTT bridge and drop the pointers into it.
+     *
+     * Stop path: after the PLC thread joined and mqtt_service_close_all(),
+     * before the program is unloaded. Hands over an empty certificate table and
+     * unbinds the bridge when one is bound.
+     */
+    void symbols_mqtt_unbind(void);
 
     /* Caller must hold the image-tables mutex. */
     void image_tables_bind_located_vars(void);

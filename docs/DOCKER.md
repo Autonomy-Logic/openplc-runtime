@@ -437,7 +437,9 @@ The build has three stages, all on the pinned base:
   and runs `./install.sh --native deps venvs`. A new Python plugin with a
   `requirements.txt` needs its own `COPY` line in this stage.
 - `builder` copies the source and runs `./install.sh --native deps compile`
-  (CMake comes from apt).
+  (CMake comes from apt, and `libssl-dev` with it, to link `plc_main` against
+  OpenSSL). The final stage installs nothing: the base already has the OpenSSL
+  libraries `plc_main` loads.
 - The final stage stacks, in this order: the venvs (`/workdir/venvs`), the
   compiled output (`/workdir/build`), the application files, then the metadata.
 
