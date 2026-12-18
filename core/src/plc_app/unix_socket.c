@@ -134,7 +134,11 @@ static bool spawn_transition_worker(PLCState target)
         free(arg);
         return false;
     }
-    struct sched_param sp = {.sched_priority = 0};
+#ifdef __QNXNTO__
+    struct sched_param sp = {.sched_priority = 10};
+#else
+    struct sched_param sp = {.sched_priority = sched_get_priority_min(SCHED_OTHER)};
+#endif
     if (pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED) != 0 ||
         pthread_attr_setschedpolicy(&attr, SCHED_OTHER) != 0 ||
         pthread_attr_setschedparam(&attr, &sp) != 0)

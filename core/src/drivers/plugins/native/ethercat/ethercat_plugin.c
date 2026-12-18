@@ -292,7 +292,11 @@ static void link_down(bool stop_bus)
 /* Link setup (JSON parsing, allocation, blocking calls) runs at normal scheduling. */
 static void drop_relay_priority(void)
 {
-    struct sched_param sp = { .sched_priority = 0 };
+#ifdef __QNXNTO__
+    struct sched_param sp = {.sched_priority = 10};
+#else
+    struct sched_param sp = {.sched_priority = sched_get_priority_min(SCHED_OTHER)};
+#endif
     int rc = pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
     if (rc != 0)
         plugin_logger_warn(&g_logger, "relay: cannot return to SCHED_OTHER: %s", strerror(rc));
