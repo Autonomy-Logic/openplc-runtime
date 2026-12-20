@@ -659,8 +659,22 @@ check_install_apt_cmake_download() {
     return "$rc"
 }
 
+check_build_wrapper() (
+    local script="$1" status=0 output
+    cd "$FIXTURES_DIR" || return 1
+    docker() { echo "build failed" >&2; return 42; }
+    export -f docker
+    output="$(bash "$REPO_ROOT/scripts/$script")" || status=$?
+    if [ "$status" != 42 ] || [ "$output" != "build failed" ] || [ "$(cat install_log.txt)" != "build failed" ]; then
+        echo "$script returned $status with output: $output"
+        return 1
+    fi
+)
+
 # Runs the static checks on the repository Dockerfile, the fixture self-checks and the installer checks.
 run_static_checks() {
+    run_check "build/production-failure" check_build_wrapper build-docker-image.sh
+    run_check "build/development-failure" check_build_wrapper build-docker-image-dev.sh
     local candidate
     static_checks_on "$REPO_ROOT/Dockerfile" static
     run_check "static/pin-rules-are-static-checks" check_pin_rules_are_static_checks
