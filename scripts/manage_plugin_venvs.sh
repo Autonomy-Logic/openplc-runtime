@@ -200,7 +200,7 @@ list_venvs() {
             echo "  Python: $python_version"
             echo "  Packages: $pip_packages installed"
             echo
-            ((count++))
+            count=$((count + 1))
         fi
     done
     
