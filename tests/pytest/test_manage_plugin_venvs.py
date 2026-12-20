@@ -22,9 +22,7 @@ def test_list_plugin_venvs(tmp_path: Path, count: int) -> None:
             tool.write_text("#!/bin/sh\necho 'Python 3.11'\n", encoding="utf-8")
             tool.chmod(0o755)
 
-    result = subprocess.run(
-        ["bash", script, "list"], capture_output=True, text=True, check=True
-    )
+    result = subprocess.run(["bash", script, "list"], capture_output=True, text=True, check=True)
     for index in range(count):
         assert f"plugin_{index}" in result.stdout
     if count:
