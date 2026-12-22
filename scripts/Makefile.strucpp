@@ -21,6 +21,7 @@ PYTHON_INC    := core/src/plc_app/include
 RUNTIME_SHIM  := core/strucpp_runtime/runtime_v4_entry.cpp
 RETAIN_PROBE  := core/strucpp_runtime/retain_probe.cpp
 PYTHON_LOADER := core/src/plc_app/python_loader.c
+MQTT_BRIDGE   := core/src/plc_app/mqtt_bridge.c
 BUILD_DIR     := build
 
 # Use ccache transparently when installed. Falls back to the raw
@@ -141,6 +142,7 @@ GEN_OBJ := $(patsubst $(GENERATED_DIR)/%.cpp,$(BUILD_DIR)/%.o,$(GEN_CPP))
 
 SHIM_OBJ      := $(BUILD_DIR)/runtime_v4_entry.o
 PYTHON_OBJ    := $(if $(wildcard $(PYTHON_LOADER)),$(BUILD_DIR)/python_loader.o,)
+MQTT_OBJ      := $(if $(wildcard $(MQTT_BRIDGE)),$(BUILD_DIR)/mqtt_bridge.o,)
 CBLOCKS_CPP   := $(wildcard $(GENERATED_DIR)/c_blocks_code.cpp)
 CBLOCKS_OBJ   := $(patsubst $(GENERATED_DIR)/%.cpp,$(BUILD_DIR)/%.o,$(CBLOCKS_CPP))
 
@@ -149,7 +151,7 @@ LIBPLC := $(BUILD_DIR)/new_libplc.so
 # Auto-generated header-dependency files (one .d per .o, emitted by -MMD).
 # -include (leading dash) ignores them on the first build when they don't
 # exist yet; once present, they make `make` header-change aware.
-ALL_OBJS := $(GEN_OBJ) $(SHIM_OBJ) $(CBLOCKS_OBJ) $(PYTHON_OBJ)
+ALL_OBJS := $(GEN_OBJ) $(SHIM_OBJ) $(CBLOCKS_OBJ) $(PYTHON_OBJ) $(MQTT_OBJ)
 DEPS     := $(ALL_OBJS:.o=.d)
 
 # Cygwin/MSYS2: TCP/UDP communication blocks aren't supported, fall
@@ -158,7 +160,7 @@ UNAME_S := $(shell uname -s)
 IS_WINDOWS := $(if $(filter CYGWIN_NT-% MSYS_NT-% MINGW64_NT-% MINGW32_NT-%,$(UNAME_S)),1,)
 COMM_STUB_OBJ := $(if $(IS_WINDOWS),$(BUILD_DIR)/comm_stubs.o,)
 
-EXTRA_OBJS := $(CBLOCKS_OBJ) $(PYTHON_OBJ) $(COMM_STUB_OBJ)
+EXTRA_OBJS := $(CBLOCKS_OBJ) $(PYTHON_OBJ) $(MQTT_OBJ) $(COMM_STUB_OBJ)
 
 .PHONY: all clean
 .DEFAULT_GOAL := all
@@ -207,6 +209,12 @@ endif
 # include path so it sees iec_python.h alongside its own headers.
 $(BUILD_DIR)/python_loader.o: $(PYTHON_LOADER) | $(BUILD_DIR)
 	@echo "[INFO] Compiling python_loader.c..."
+	$(CC) -O2 -fPIC -MMD -MP -I core/src/plc_app -c $< -o $@
+
+# MQTT bridge (C): forwards the MQTT blocks' openplc_mqtt_* calls to the
+# operations plc_main binds through the exported openplc_mqtt_bind.
+$(BUILD_DIR)/mqtt_bridge.o: $(MQTT_BRIDGE) | $(BUILD_DIR)
+	@echo "[INFO] Compiling mqtt_bridge.c..."
 	$(CC) -O2 -fPIC -MMD -MP -I core/src/plc_app -c $< -o $@
 
 # Cygwin TCP/UDP stub — written on demand, then compiled.

@@ -66,7 +66,7 @@ the `pacman` commands of step 2.
 2. Open MSYS2 MSYS terminal and run:
    ```bash
    pacman -Syu --noconfirm
-   pacman -S --noconfirm base-devel gcc make cmake pkg-config python python-pip git sqlite3
+   pacman -S --noconfirm base-devel gcc make cmake pkg-config openssl-devel python python-pip git sqlite3
    ```
 3. Clone and build OpenPLC Runtime:
    ```bash

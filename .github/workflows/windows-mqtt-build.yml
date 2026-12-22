@@ -1,0 +1,107 @@
+name: Windows MQTT build
+
+on:
+  pull_request:
+    paths:
+      - 'core/src/plc_app/netsvc/**'
+      - 'core/src/plc_app/mqtt/**'
+      - 'core/src/plc_app/mqtt_bridge.c'
+      - 'core/src/plc_app/include/openplc_mqtt.h'
+      - 'CMakeLists.txt'
+      - 'scripts/Makefile.strucpp'
+      - 'core/src/CMakeLists.txt'
+      - '.github/workflows/windows-mqtt-build.yml'
+      - 'tests/fixtures/mqtt/publish/**'
+      - 'scripts/compile.sh'
+      - 'core/src/plc_app/include/openplc_mqtt_bind.h'
+      - 'core/src/plc_app/image_tables.cpp'
+      - 'core/src/plc_app/image_tables.h'
+      - 'core/src/plc_app/plc_state_manager.cpp'
+      - 'core/src/plc_app/plc_main.c'
+      - 'core/src/plc_app/task_policy.h'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-mqtt-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          update: true
+          install: >-
+            base-devel
+            gcc
+            make
+            cmake
+            pkg-config
+            python
+            python-pip
+            python-setuptools
+            git
+            sqlite3
+            msys2-w32api-headers
+            msys2-w32api-runtime
+            openssl
+            openssl-devel
+
+      - name: Cache MSYS2 packages
+        uses: actions/cache@v4
+        with:
+          path: D:\a\_temp\msys64\var\cache\pacman\pkg
+          key: msys2-mqtt-packages-${{ runner.os }}-${{ hashFiles('.github/workflows/windows-mqtt-build.yml') }}
+          restore-keys: |
+            msys2-mqtt-packages-${{ runner.os }}-
+
+      - name: Record the OpenSSL version and default CA locations
+        shell: msys2 {0}
+        run: |
+          openssl version
+          openssl version -d
+          dir=$(openssl version -d | sed -E 's/^OPENSSLDIR: "(.*)"$/\1/')
+          for path in "$dir/cert.pem" "$dir/certs"; do
+            if [ -e "$path" ]; then
+              ls -ld "$path"
+            else
+              echo "missing: $path"
+            fi
+          done
+
+      - name: Build plc_main
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build
+          cmake --build build -j"$(nproc)"
+          if [ ! -f build/plc_main ] && [ ! -f build/plc_main.exe ]; then
+            echo "::error::the build produced no plc_main"
+            exit 1
+          fi
+
+      - name: Build the MQTT fixture program
+        shell: msys2 {0}
+        run: |
+          rm -rf core/generated
+          cp -r tests/fixtures/mqtt/publish/src core/generated
+          bash scripts/compile.sh
+          if [ ! -f build/new_libplc.so ]; then
+            echo "::error::the fixture program produced no build/new_libplc.so"
+            exit 1
+          fi
+          if ! objdump -p build/new_libplc.so | grep -q 'openplc_mqtt_bind'; then
+            echo "::error::the fixture program does not export openplc_mqtt_bind"
+            exit 1
+          fi
