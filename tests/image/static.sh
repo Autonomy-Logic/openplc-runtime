@@ -581,6 +581,18 @@ install_setup() {
     printf '%s\n' "$t"
 }
 
+# Check each bind mount arrives as a single docker argument even in a checkout with spaces.
+check_run_image_mounts() (
+    local script="$1" args
+    mkdir -p "$FIXTURES_DIR/checkout with spaces" || return 1
+    cd "$FIXTURES_DIR/checkout with spaces" || return 1
+    docker() { printf '%s\n' "$@"; }
+    export -f docker
+    args="$(bash "$REPO_ROOT/scripts/$script")" || return 1
+    grep -Fxq "$PWD/core:/workdir/core" <<< "$args" &&
+        grep -Fxq "$PWD/plugins.conf:/workdir/plugins.conf" <<< "$args"
+)
+
 # Runs install.sh --native with no step in a sandbox with fake tools and checks every install step ran.
 check_install_native_default() {
     local t root log rc=0
@@ -667,6 +679,8 @@ run_static_checks() {
     run_check "static/venvs-no-debug-info" check_venvs_no_debug_info "$REPO_ROOT/Dockerfile"
     run_check "static/fixtures-take-pin-from-base-pin" check_fixtures_take_pin_from_base_pin
     fixture_checks
+    run_check "run/production-mounts" check_run_image_mounts run-image.sh
+    run_check "run/development-mounts" check_run_image_mounts run-image-dev.sh
     run_check "install/native-without-step-runs-every-step" check_install_native_default
     for candidate in $APT_CMAKE_FROM_APT; do
         run_check "install/apt-candidate-$candidate-installs-cmake-from-apt" check_install_apt_cmake_from_apt "$candidate"
