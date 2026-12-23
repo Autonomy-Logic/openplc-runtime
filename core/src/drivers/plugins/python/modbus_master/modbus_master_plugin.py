@@ -272,7 +272,10 @@ class ModbusSlaveDevice(threading.Thread):
         cycle_counter = 0
 
         try:
-            while not self._stop_event.is_set():
+            last_pass = False
+            while not last_pass:
+                # On a stop, one more pass sends the zeroed %Q points, due or not
+                last_pass = self._stop_event.is_set()
                 cycle_start_time = time.monotonic()
 
                 # Ensure connection exists before cycle
@@ -388,14 +391,17 @@ class ModbusSlaveDevice(threading.Thread):
                 # Phase 1: Collect all write points that are due this cycle
                 write_points_due = []
                 for point in io_points:
-                    if self._stop_event.is_set():
+                    if self._stop_event.is_set() and not last_pass:
                         break
 
                     if point.fc not in [5, 6, 15, 16]:  # Write functions
                         continue
 
                     point_cycle_multiple = point.cycle_time_ms // self.gcd_cycle_time_ms
-                    if (cycle_counter % point_cycle_multiple) != 0:
+                    if last_pass:
+                        if point.iec_location.area != "Q":  # the runtime does not zero %M
+                            continue
+                    elif (cycle_counter % point_cycle_multiple) != 0:
                         continue
 
                     try:
@@ -437,7 +443,11 @@ class ModbusSlaveDevice(threading.Thread):
                 # Phase 3: Convert raw IEC values to Modbus format (outside mutex)
                 # and perform Modbus writes
                 for point, address, raw_values, details, iec_size in raw_iec_data:
-                    if self._stop_event.is_set() or self.connection_manager.given_up:
+                    if self.connection_manager.given_up:
+                        break
+                    if self._stop_event.is_set() and not (
+                        last_pass and self.connection_manager.client.connected
+                    ):
                         break
 
                     try:
@@ -551,6 +561,7 @@ class ModbusSlaveDevice(threading.Thread):
 
     def stop(self):
         self.logger.info(f"[{self.name}] Stop signal received.")
+        self.connection_manager.end_requests_within(9.5)  # stop_loop() joins for 10 s
         self._stop_event.set()
 
 class ModbusBusHandler(threading.Thread):
@@ -687,7 +698,10 @@ class ModbusBusHandler(threading.Thread):
         cycle_counter = 0
 
         try:
-            while not self._stop_event.is_set():
+            last_pass = False
+            while not last_pass:
+                # On a stop, one more pass sends the zeroed %Q points, due or not
+                last_pass = self._stop_event.is_set()
                 cycle_start_time = time.monotonic()
 
                 # Ensure connection exists before cycle
@@ -798,7 +812,7 @@ class ModbusBusHandler(threading.Thread):
                 # 2. WRITE OPERATIONS
                 write_points_due = []
                 for io_entry in self.all_io_points:
-                    if self._stop_event.is_set():
+                    if self._stop_event.is_set() and not last_pass:
                         break
 
                     point = io_entry["point"]
@@ -808,7 +822,10 @@ class ModbusBusHandler(threading.Thread):
                         continue
 
                     point_cycle_multiple = point.cycle_time_ms // self.gcd_cycle_time_ms
-                    if (cycle_counter % point_cycle_multiple) != 0:
+                    if last_pass:
+                        if point.iec_location.area != "Q":  # the runtime does not zero %M
+                            continue
+                    elif (cycle_counter % point_cycle_multiple) != 0:
                         continue
 
                     try:
@@ -849,7 +866,11 @@ class ModbusBusHandler(threading.Thread):
 
                 # Phase 3: Convert and perform Modbus writes
                 for point, address, slave_id, raw_values, details, iec_size in raw_iec_data:
-                    if self._stop_event.is_set() or self.connection_manager.given_up:
+                    if self.connection_manager.given_up:
+                        break
+                    if self._stop_event.is_set() and not (
+                        last_pass and self.connection_manager.client.connected
+                    ):
                         break
 
                     try:
@@ -955,6 +976,7 @@ class ModbusBusHandler(threading.Thread):
 
     def stop(self):
         self.logger.info(f"[{self.name}] Stop signal received.")
+        self.connection_manager.end_requests_within(9.5)  # stop_loop() joins for 10 s
         self._stop_event.set()
 
 # Backward-compatible alias: the bus handler used to be RTU-only.

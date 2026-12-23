@@ -8,7 +8,7 @@ import time
 from typing import Literal, Optional, Union
 
 from pymodbus.client import ModbusTcpClient, ModbusSerialClient
-from pymodbus.exceptions import ConnectionException
+from pymodbus.exceptions import ConnectionException, ModbusException
 
 TransportType = Literal["tcp", "rtu"]
 ParityType = Literal["N", "E", "O"]
@@ -86,6 +86,17 @@ class ModbusConnectionManager:  # pylint: disable=too-many-instance-attributes
         # It is set to False when any error occurs, forcing reconnection on next cycle
         self.client: Optional[Union[ModbusTcpClient, ModbusSerialClient]] = None
         self.is_connected = False
+        self.deadline = float("inf")  # time.monotonic() after which requests are aborted
+
+    def end_requests_within(self, seconds: float) -> None:
+        """Make every request, also one in progress, end at most `seconds` from now."""
+        self.deadline = time.monotonic() + seconds - self.timeout
+
+    def _check_deadline(self, _sending: bool, data: bytes) -> bytes:
+        """Packet hook: runs before each attempt and per chunk received, a timeout apart at most."""
+        if time.monotonic() > self.deadline:
+            raise ModbusException("the PLC is stopping")
+        return data
 
     def _create_client(self) -> Union[ModbusTcpClient, ModbusSerialClient]:
         """Create the appropriate Modbus client based on transport type."""
@@ -93,7 +104,8 @@ class ModbusConnectionManager:  # pylint: disable=too-many-instance-attributes
             return ModbusTcpClient(
                 host=self.host,
                 port=self.port,
-                timeout=self.timeout
+                timeout=self.timeout,
+                trace_packet=self._check_deadline,
             )
         else:  # RTU
             return ModbusSerialClient(
@@ -102,7 +114,8 @@ class ModbusConnectionManager:  # pylint: disable=too-many-instance-attributes
                 parity=self.parity,
                 stopbits=self.stop_bits,
                 bytesize=self.data_bits,
-                timeout=self.timeout
+                timeout=self.timeout,
+                trace_packet=self._check_deadline,
             )
 
     def get_connection_info(self) -> str:
@@ -261,7 +274,9 @@ class ModbusConnectionManager:  # pylint: disable=too-many-instance-attributes
         # Check if already connected - must check BOTH conditions:
         # 1. is_connected flag (set to False on any error)
         # 2. client.connected (pymodbus internal socket state)
-        if self.is_connected and self.client and self.client.connected:
+        # On a stop an open socket is enough: the last writes use it even after a failed poll
+        stopping = stop_event is not None and stop_event.is_set()
+        if (self.is_connected or stopping) and self.client and self.client.connected:
             return True
 
         if not self.reconnect:
