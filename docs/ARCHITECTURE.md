@@ -264,7 +264,9 @@ defaults of the constants in `core/src/plc_app/task_policy.h`.
    point. A stop that aborted a task lands in ERROR. On every stop, plugin writes
    are fenced off (the journal is closed), all `%Q` outputs are written to 0 and
    pushed by a final I/O cycle, and held for 500 ms before plugins stop (a plugin
-   that fails to stop latches ERROR, see "A Plugin That Does Not Stop"). Runtime
+   that fails to stop latches ERROR, see "A Plugin That Does Not Stop"). The Modbus
+   master sends its `%Q` points once more as it stops, because a point can have a
+   cycle longer than 500 ms (limits in `core/src/drivers/README.md`). Runtime
    code reached from IEC bodies that must not be interrupted (the Python block
    loader) blocks `SIGUSR2`; user C function blocks are not protected, and an abort
    landing inside one that holds a C-library lock ends in layer 3.

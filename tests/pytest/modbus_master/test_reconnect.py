@@ -14,6 +14,7 @@ retry delay is slept for real.
 from __future__ import annotations
 
 import json
+import socket
 import sys
 import threading
 import time as real_time
@@ -22,7 +23,7 @@ from types import SimpleNamespace
 from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 import pytest
-from pymodbus.exceptions import ConnectionException, ModbusIOException
+from pymodbus.exceptions import ConnectionException, ModbusException, ModbusIOException
 from pymodbus.pdu import ExceptionResponse
 
 import core.src.drivers.plugins.python.modbus_master.modbus_master_plugin as plugin
@@ -124,6 +125,8 @@ class ScriptedClient:
         self.requests: List[Tuple[str, int, int]] = []
         self.answered: List[int] = []
         self.failure_index: Optional[int] = None
+        self.written: Dict[Tuple[int, int], object] = {}
+        self.on_request: Callable[[str, int], None] = lambda _kind, _address: None
         self._replies: Dict[int, List[Reply]] = {}
 
     def script(self, address: int, *replies: Reply) -> None:
@@ -177,6 +180,7 @@ class ScriptedClient:
 
     def _request(self, kind: str, address: int, device_id: int, default: Reply) -> Reply:
         self.requests.append((kind, address, device_id))
+        self.on_request(kind, address)
         try:
             if not self.connected:
                 raise ConnectionException("Client cannot connect (automatic retry continuing) !!")
@@ -210,21 +214,27 @@ class ScriptedClient:
         """FC 4."""
         return self._request("read", address, device_id, OkReply())
 
+    def _write(self, address: int, value: object, device_id: int) -> Reply:
+        reply = self._request("write", address, device_id, OkReply())
+        if isinstance(reply, OkReply):
+            self.written[(device_id, address)] = value
+        return reply
+
     def write_coil(self, address: int, value: object, device_id: int = 1) -> Reply:
         """FC 5."""
-        return self._request("write", address, device_id, OkReply())
+        return self._write(address, value, device_id)
 
     def write_register(self, address: int, value: object, device_id: int = 1) -> Reply:
         """FC 6."""
-        return self._request("write", address, device_id, OkReply())
+        return self._write(address, value, device_id)
 
     def write_coils(self, address: int, values: object, device_id: int = 1) -> Reply:
         """FC 15."""
-        return self._request("write", address, device_id, OkReply())
+        return self._write(address, values, device_id)
 
     def write_registers(self, address: int, values: object, device_id: int = 1) -> Reply:
         """FC 16."""
-        return self._request("write", address, device_id, OkReply())
+        return self._write(address, values, device_id)
 
 
 ImageKey = Tuple[str, int, object]
@@ -410,14 +420,16 @@ def read_point(
     }
 
 
-def write_point(address: int, iec_location: str) -> Dict[str, object]:
-    """FC 6 point of one register, written every 100 ms."""
+def write_point(
+    address: int, iec_location: str, cycle_time_ms: int = 100, function_code: int = 6
+) -> Dict[str, object]:
+    """Point of one register or coil, by default FC 6 written every 100 ms."""
     return {
-        "fc": 6,
+        "fc": function_code,
         "offset": str(address),
         "iec_location": iec_location,
         "len": 1,
-        "cycle_time_ms": 100,
+        "cycle_time_ms": cycle_time_ms,
     }
 
 
@@ -1045,6 +1057,114 @@ class LingeringThread:
 def failing_thread_creation(*_args: object, **_kwargs: object) -> LingeringThread:
     """Stands in for ``ModbusSlaveDevice`` when creating the device thread fails."""
     raise RuntimeError("thread creation failed")
+
+
+class TestLastWriteOnStop:
+    """On a stop the slaves receive the %Q outputs the runtime zeroed, due or not."""
+
+    NOT_DUE_AGAIN_MS = 1_000_000_000
+
+    @pytest.mark.parametrize(
+        "make_device,endpoint", [(tcp_device, ENDPOINT), (rtu_device, SERIAL_PORT)]
+    )
+    @pytest.mark.parametrize(
+        "function_code,area,resent", [(5, "Q", True), (16, "Q", True), (6, "M", False)]
+    )
+    def test_only_outputs_are_sent_again(  # pylint: disable=too-many-positional-arguments
+        self,
+        master: ModbusMasterHarness,
+        make_device: Callable[..., Dict[str, object]],
+        endpoint: str,
+        function_code: int,
+        area: str,
+        resent: bool,
+    ) -> None:
+        location = "%QX0.0" if function_code == 5 else f"%{area}W0"
+        point = write_point(30, location, self.NOT_DUE_AGAIN_MS, function_code)
+        client = master.client(endpoint)
+        master.run(make_device("Pump", io_points=[read_point(0, "%IW0"), point]))
+        assert master.wait_until(lambda: client.writes(30) == 1)
+        client.written.clear()
+        manager = plugin.slave_threads[0].connection_manager
+
+        assert master.stop() is True
+        assert client.written == ({(1, 30): 0 if function_code == 5 else [0]} if resent else {})
+        assert manager.deadline + manager.timeout <= real_time.monotonic() + 9.5  # the join is 10 s
+
+    def test_a_silent_neighbour_does_not_block_the_last_write(
+        self, master: ModbusMasterHarness
+    ) -> None:
+        """The stop lands while the thread waits for the silent slave of the same gateway."""
+        client, waiting, stopping = master.client(), threading.Event(), threading.Event()
+
+        def hold_the_read(kind: str, address: int) -> None:
+            if (kind, address) == ("read", 10):
+                waiting.set()
+                stopping.wait(WAIT_SECONDS)
+                client.script(10, Raise(ModbusIOException("No response received"), drops=False))
+
+        client.on_request = hold_the_read
+        master.run(
+            tcp_device("Meter", slave_id=2, io_points=[read_point(10, "%IW1")]),
+            tcp_device("Pump", io_points=[write_point(30, "%QW0", self.NOT_DUE_AGAIN_MS)]),
+        )
+        assert waiting.wait(WAIT_SECONDS)
+        threading.Timer(0.2, stopping.set).start()
+
+        assert master.stop() is True
+        assert client.written == {(1, 30): 0} and master.client_creations == 1
+
+    @pytest.mark.parametrize(
+        "make_device,endpoint", [(tcp_device, ENDPOINT), (rtu_device, SERIAL_PORT)]
+    )
+    def test_a_connection_lost_in_the_last_writes_is_not_opened_again(
+        self,
+        master: ModbusMasterHarness,
+        make_device: Callable[..., Dict[str, object]],
+        endpoint: str,
+    ) -> None:
+        """A write on a closed client would connect first, and the deadline does not cover that."""
+        client = master.client(endpoint)
+        points = [write_point(a, f"%QW{a}", self.NOT_DUE_AGAIN_MS) for a in (30, 31)]
+        master.run(make_device("Pump", io_points=points))
+        assert master.wait_until(lambda: client.writes(31) == 1)
+        client.script(30, Raise(ConnectionException("closed by the slave"), drops=True))
+
+        assert master.stop() is True
+        assert client.writes(30) == 2 and client.writes(31) == 1
+
+    def test_a_silent_rtu_slave_is_given_up_at_the_deadline(self) -> None:
+        """The real serial client stops retrying once the deadline has passed."""
+        manager = plugin.ModbusConnectionManager(transport="rtu", timeout_ms=100)
+        client = manager._create_client()  # pylint: disable=protected-access
+        client.socket = SimpleNamespace(in_waiting=0, write=len, read=lambda _size: b"")
+        manager.end_requests_within(0.25)
+        with pytest.raises(ModbusException, match="stopping"):
+            client.write_coil(0, False)
+
+    def test_the_pymodbus_client_gives_up_at_the_deadline(self) -> None:
+        """Late answers to earlier requests keep the real client waiting; the deadline ends it."""
+        manager = plugin.ModbusConnectionManager(timeout_ms=100)
+        client = manager._create_client()  # pylint: disable=protected-access
+        client.socket, slave = socket.socketpair()
+        done = threading.Event()
+
+        def answer_late() -> None:
+            for _ in range(60):
+                if not done.wait(0.05):
+                    slave.sendall(bytes([0x7F, 0xFF, 0, 0, 0, 6, 1, 5, 0, 0, 0, 0]))
+
+        slave_thread = threading.Thread(target=answer_late, daemon=True)
+        slave_thread.start()
+        began = real_time.monotonic()
+        manager.end_requests_within(0.5)
+        with pytest.raises(ModbusException, match="stopping"):
+            client.write_coil(0, False)
+        assert real_time.monotonic() - began < 2.0
+        done.set()
+        slave_thread.join()
+        client.close()
+        slave.close()
 
 
 class TestRtuBusUnchanged:

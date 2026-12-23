@@ -386,6 +386,12 @@ connection fails. RTU devices ignore it.
 | `true` or absent | Retries the first connect and reconnects after any failed request, waiting 2 s, then x1.5 per attempt, up to 30 s. |
 | `false` | Makes one connect attempt. If it fails, or the connection is lost later (the socket is closed, reset or fails), the endpoint is given up: `set-to-zero` read points are zeroed once, `keep-last-value` points keep their value, no further request is sent, and a warning names the endpoint, its devices and the reason (`failed first connect` or `connection lost`). An exception response, an error response, a timeout or a malformed frame on a live connection is a failed poll and keeps the connection. Stop then Start the PLC to try again. |
 
+**Stop:** when the PLC stops, every write point mapped to `%Q` is sent once more, due or not, so the slaves receive the
+outputs the runtime forced to 0. `%M` points are not. Only the open connection is used. After the 500 ms hold, requests
+can start for 9.5 s minus `timeout_ms`: a stop next to a silent slave can take about 10 s, and with a `timeout_ms` of 9500
+or more nothing is sent. A slave that is not connected, does not answer or is not reached in that time keeps its last
+value. An output that must switch off in every case needs the communication watchdog of its own device.
+
 A non-boolean `reconnect` is refused, naming the device. Devices that share a `host:port` must use the same value;
 otherwise the whole configuration is refused, naming the endpoint, and no device thread starts.
 
