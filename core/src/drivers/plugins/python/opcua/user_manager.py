@@ -10,6 +10,7 @@ Includes brute-force protection with rate limiting.
 """
 
 import base64
+import contextvars
 import hashlib
 import os
 import sys
@@ -17,8 +18,35 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+from asyncua import ua
 from asyncua.crypto.permission_rules import User
 from asyncua.server.user_managers import UserManager, UserRole
+
+# Security mode of the channel the current session activates on. asyncua does
+# not pass the channel to get_user, so server.py records it here at channel
+# creation; a certificate grants a role only on a signed channel (see get_user).
+_channel_security_mode: contextvars.ContextVar[Optional["ua.MessageSecurityMode"]] = (
+    contextvars.ContextVar("opcua_channel_security_mode", default=None)
+)
+
+_SIGNED_MODES = (ua.MessageSecurityMode.Sign, ua.MessageSecurityMode.SignAndEncrypt)
+
+
+def set_channel_security_mode(mode: Optional["ua.MessageSecurityMode"]) -> None:
+    """Record the security mode of the channel the current task is serving."""
+    _channel_security_mode.set(mode)
+
+
+def channel_is_signed() -> bool:
+    """True only when the current channel is signed or signed-and-encrypted.
+
+    A client certificate proves possession of its private key only on a signed
+    channel; on a None channel the presented certificate is unauthenticated and
+    must not be accepted as a user identity.
+
+    Fail-closed: an unknown mode (never recorded) counts as not signed.
+    """
+    return _channel_security_mode.get() in _SIGNED_MODES
 
 # Import bcrypt with fallback to PBKDF2 (Python stdlib)
 try:
@@ -393,6 +421,9 @@ class OpenPLCUserManager(UserManager):
 
         Rate limiting is applied to prevent brute-force attacks. After too many
         failed attempts, the user/identifier is locked out for a configurable period.
+        A certificate sign-in refused only because the channel is not signed is not
+        counted as a failed attempt, so a None-channel client cannot lock out the
+        certificate identity.
 
         Args:
             iserver: The internal server object (passed by asyncua)
@@ -438,18 +469,28 @@ class OpenPLCUserManager(UserManager):
         # Authenticate based on method
         user = None
         openplc_role = None
+        channel_refused = False
 
         if auth_method == "Username" and username and password:
             user, openplc_role = self._authenticate_password(username, password)
 
         elif auth_method == "Certificate" and certificate:
-            user, openplc_role = self._authenticate_certificate(certificate)
+            if not channel_is_signed():
+                log_warn(
+                    "Certificate sign-in refused: the secure channel is not signed "
+                    "(security mode None). A client certificate is accepted as a user "
+                    "identity only on a Sign or SignAndEncrypt channel."
+                )
+                user, openplc_role = None, None
+                channel_refused = True
+            else:
+                user, openplc_role = self._authenticate_certificate(certificate)
 
         elif auth_method == "Anonymous":
             user, openplc_role = self._authenticate_anonymous(profile)
 
         # Record attempt result for rate limiting (skip anonymous)
-        if auth_method != "Anonymous" and rate_limit_id:
+        if auth_method != "Anonymous" and rate_limit_id and not channel_refused:
             self.rate_limiter.record_attempt(rate_limit_id, success=(user is not None))
 
         if user:

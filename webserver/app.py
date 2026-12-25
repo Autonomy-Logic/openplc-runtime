@@ -48,6 +48,7 @@ from webserver.plcapp_management import (
     safe_extract,
     update_plugin_configurations,
 )
+from webserver.request_handler import BoundedDiscardRequestHandler
 from webserver.restapi import (
     app_restapi,
     apply_user_schema_migrations,
@@ -65,12 +66,6 @@ logger, _ = get_logger("logger", use_buffer=True)
 app = flask.Flask(__name__)
 app.secret_key = str(os.urandom(16))
 
-# HTTP body cap applied before Werkzeug spools the request to disk, so
-# per-route checks never run on bytes that were already stored. Sized for
-# a program zip plus a project snapshot plus multipart framing.
-app.config["MAX_CONTENT_LENGTH"] = (
-    MAX_FILE_SIZE + project_snapshot.MAX_SNAPSHOT_BYTES + (8 * 1024 * 1024)
-)
 login_manager = flask_login.LoginManager()
 login_manager.init_app(app)
 
@@ -670,6 +665,7 @@ def run_https():
             use_reloader=False,
             log_output=False,
             allow_unsafe_werkzeug=True,
+            request_handler=BoundedDiscardRequestHandler,
         )
 
     except FileNotFoundError:

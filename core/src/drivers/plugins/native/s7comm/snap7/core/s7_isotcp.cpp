@@ -163,6 +163,14 @@ int TIsoTcpSocket::IsoConfirmConnection(u_char PDUType)
 	u_short TempRef;
 
 	ClrIsoError();
+	// The telegram is sent back : its length field must describe what PDU
+	// really contains (see also TIsoTcpWorker::ExecuteRecv).
+	if (CheckPDU(&PDU, PDU.COTP.PDUType)!=0)
+		return LastIsoError;
+	// The references are exchanged and sent back : the fixed part of the
+	// COTP header (7 bytes after TPKT) must have been received.
+	if (PDUSize(&PDU)<int(sizeof(TTPKT))+7)
+		return SetIsoError(errIsoInvalidPDU);
 	PDU.COTP.PDUType=PDUType;
 	// Exchange SrcRef<->DstRef, not strictly needed by COTP 8073 but S7PLC as client needs it.
 	TempRef=CPDU->COTP.DstRef;
