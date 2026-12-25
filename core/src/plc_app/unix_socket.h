@@ -8,7 +8,10 @@
 
 #include "plc_state_manager.h"
 
-#define SOCKET_PATH "/run/runtime/plc_runtime.socket"
+#ifndef OPENPLC_RUN_DIR
+#define OPENPLC_RUN_DIR "/run/runtime"
+#endif
+#define SOCKET_PATH OPENPLC_RUN_DIR "/plc_runtime.socket"
 #define COMMAND_BUFFER_SIZE 8192
 #define MAX_RESPONSE_SIZE 65536
 #define MAX_CLIENTS 1
