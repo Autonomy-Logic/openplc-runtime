@@ -7,22 +7,29 @@ import logging
 import json
 from . import config
 
+
+def _log_object(message: str) -> dict | None:
+    """Only JSON objects carry structured log fields."""
+    try:
+        entry = json.loads(message)
+    except json.JSONDecodeError:
+        return None
+    return entry if isinstance(entry, dict) else None
+
+
 class JsonFormatter(logging.Formatter):
     """Format log records as JSON strings."""
 
     def format(self, record):        
         msg = record.getMessage()
 
-        # Try to detect pre-formatted JSON
-        try:
-            log_entry = json.loads(msg)
+        log_entry = _log_object(msg)
+        if log_entry is not None:
             log_entry["id"] = config.LoggerConfig.log_id
             # Already JSON — just make sure timestamp exists
             if "timestamp" not in log_entry:
                 log_entry["timestamp"] = datetime.now(timezone.utc).isoformat()
-        
-        except json.JSONDecodeError:
-            # Not JSON, so create our standard JSON structure
+        else:
             log_entry = {
                 "id": config.LoggerConfig.log_id,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -41,7 +48,7 @@ class HumanReadableFormatter(logging.Formatter):
 
         # Try to detect pre-formatted JSON (from C runtime)
         try:
-            log_entry = json.loads(msg)
+            log_entry = _log_object(msg) or {}
             timestamp = log_entry.get("timestamp", "")
             level = log_entry.get("level", record.levelname)
             message = log_entry.get("message", msg)
@@ -60,8 +67,8 @@ class HumanReadableFormatter(logging.Formatter):
             else:
                 timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
-        except (json.JSONDecodeError, ValueError):
-            # Not JSON - use record fields directly
+        except ValueError:
+            # Fall back to the record fields for an invalid timestamp.
             timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             level = record.levelname
             message = msg
