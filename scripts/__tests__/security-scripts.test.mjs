@@ -795,6 +795,22 @@ function mergeFixture(componentsJson, srcFiles = {}) {
 }
 const vendored = (over = {}) => ({ type: 'library', name: 'cJSON', version: '1.7.18', purl: 'pkg:github/DaveGamble/cJSON@v1.7.18', licenses: [{ license: { id: 'MIT' } }], ...over });
 
+test('merge-sbom: keep children of a dropped placeholder root once', () => {
+  const child = { name: 'child', 'bom-ref': 'child@1', version: '1' };
+  const shared = { name: 'shared', 'bom-ref': 'shared@1', version: '1' };
+  const input = w('nested-root.json', {
+    metadata: { component: { name: 'placeholder', 'bom-ref': 'root', components: [child, shared] } },
+    components: [shared],
+    dependencies: [{ ref: 'root', dependsOn: ['child@1'] }],
+  });
+  const out = join(dir, 'merged-root.json');
+  const r = run('merge-sbom.mjs', ['--out', out, '--name', 'prod', '--version', '1', '--merge', input]);
+  assert.equal(r.status, 0, r.stderr);
+  const bom = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual(bom.components.map((c) => c.name).sort(), ['child', 'shared']);
+  assert.deepEqual(bom.dependencies[0].dependsOn, ['child@1']);
+});
+
 test('merge-sbom: placeholder root dropped, sub-application nested, hand components added', () => {
   const { r, bom } = mergeFixture({ components: [vendored()] });
   assert.equal(r.status, 0, r.stderr);
