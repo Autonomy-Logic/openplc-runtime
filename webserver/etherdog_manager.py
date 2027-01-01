@@ -363,7 +363,9 @@ class EtherDogManager:
                 reader = sock.makefile("r", encoding="utf-8")
                 hello = {"command": "hello"}
                 sock.sendall(json.dumps(hello).encode() + b"\n")
-                reply = json.loads(reader.readline() or "{}")
+                reply = json.loads(reader.readline())
+                if not isinstance(reply, dict):
+                    raise EtherDogUnavailable("invalid hello reply from EtherDOG")
                 if "error" in reply:
                     raise EtherDogUnavailable(reply["error"])
                 self._capture_hello(reply)

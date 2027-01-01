@@ -68,7 +68,7 @@ class FakeEtherDog:
     tests can simulate a features array or an older EtherDOG's bare success.
     """
 
-    def __init__(self, path: str, hello_reply: dict | None = None) -> None:
+    def __init__(self, path: str, hello_reply: dict | list | None = None) -> None:
         self.path = path
         self.received: list[str] = []
         self.hello_reply = hello_reply
@@ -108,6 +108,16 @@ def _manager(run_dir: Path) -> EtherDogManager:
     binary = run_dir / "etherdog-bin"
     binary.write_text("")
     return EtherDogManager(binary=str(binary), run_dir=run_dir, busconfig=run_dir / "bus.json")
+
+
+def test_non_object_hello_returns_an_error_without_sending_command(run_dir: Path) -> None:
+    server = FakeEtherDog(str(run_dir / "etherdog.socket"), hello_reply=[])
+    try:
+        reply = _manager(run_dir).plugin_style_command({"command": "status"}, timeout=1.0)
+        assert reply == {"error": etherdog_manager.DEFAULT_PUBLIC_MESSAGE}
+        assert server.received == ["hello"]
+    finally:
+        server.close()
 
 
 def test_command_says_hello_and_returns_reply(run_dir: Path) -> None:
