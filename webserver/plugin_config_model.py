@@ -25,6 +25,17 @@ logger, _ = get_logger(__name__)
 # reads the Editor's I/O mapping; the bus half (ethercat_busconfig.json) goes to EtherDOG.
 PLUGIN_CONFIG_ALIASES: dict[str, str] = {"ethercat": "ethercat_iomapping"}
 
+
+def discover_plugin_configs(directory: str) -> dict[str, str]:
+    """Map plugin configuration names to regular files in a literal directory."""
+    pattern = os.path.join(glob.escape(os.fspath(directory)), "*.json")
+    return {
+        os.path.splitext(os.path.basename(path))[0]: path
+        for path in glob.glob(pattern)
+        if os.path.isfile(path)
+    }
+
+
 class PluginType(IntEnum):
     """Plugin type enumeration."""
     PYTHON = 0
@@ -320,8 +331,7 @@ class PluginsConfiguration:
             return 0, [f"Configuration directory does not exist: {config_dir}"]
         
         # Get available config files
-        config_files = glob.glob(os.path.join(config_dir, "*.json"))
-        available_configs = {os.path.splitext(os.path.basename(f))[0]: f for f in config_files}
+        available_configs = discover_plugin_configs(config_dir)
         # A plugin whose config file is named differently from the plugin itself.
         for plugin_name, config_name in PLUGIN_CONFIG_ALIASES.items():
             if config_name in available_configs:
