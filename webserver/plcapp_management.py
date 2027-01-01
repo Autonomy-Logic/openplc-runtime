@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Autonomy®
 
-import glob
 import os
 import shutil
 import subprocess
@@ -24,7 +23,7 @@ from webserver.image_config import (
     write_image_conf_file,
 )
 from webserver.logger import get_logger
-from webserver.plugin_config_model import PluginsConfiguration
+from webserver.plugin_config_model import PluginsConfiguration, discover_plugin_configs
 from webserver.retain_config import (
     RETAIN_CONF_PATH,
     RetainConfigError,
@@ -278,8 +277,7 @@ def update_plugin_configurations(generated_dir: str = "core/generated"):
         )
 
         # Log the updates
-        config_files = glob.glob(os.path.join(conf_dir, "*.json"))
-        available_configs = {os.path.splitext(os.path.basename(f))[0]: f for f in config_files}
+        available_configs = discover_plugin_configs(conf_dir)
         build_state.log(
             f"[INFO] Found {len(available_configs)} config files in {conf_dir}: {list(available_configs.keys())}\n"
         )
