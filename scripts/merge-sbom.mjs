@@ -76,6 +76,9 @@ function absorb(path, nest) {
     add(self);
     nested.forEach(add);
     rootDeps.add(inRootRef);
+  } else {
+    // Drop the placeholder root, but keep components listed only beneath it.
+    (inRoot?.components || []).forEach(add);
   }
   (bom.components || []).forEach(add);
   for (const d of bom.dependencies || []) {
