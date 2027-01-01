@@ -49,6 +49,9 @@ class UnixLogServer:
             try:
                 client_sock, _ = self.server_socket.accept()
                 with self.lock:
+                    if not self.running:
+                        client_sock.close()
+                        return
                     self.clients.append(client_sock)
                 threading.Thread(target=self._handle_client, args=(client_sock,), daemon=True).start()
                 logger.info("Client connected")
@@ -69,7 +72,8 @@ class UnixLogServer:
             logger.error("Error handling client: %s", e)
         finally:
             with self.lock:
-                self.clients.remove(client_sock)
+                if client_sock in self.clients:
+                    self.clients.remove(client_sock)
             client_sock.close()
             logger.info("Client disconnected")
 
@@ -85,6 +89,11 @@ class UnixLogServer:
             self.server_socket = None
         with self.lock:
             for client in self.clients:
+                # makefile() holds a reference, so close alone cannot wake a blocked reader.
+                try:
+                    client.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass  # The peer may already have disconnected.
                 client.close()
             self.clients.clear()
         try:
