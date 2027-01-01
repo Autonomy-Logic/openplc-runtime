@@ -76,8 +76,8 @@ pip_install_requirements() {
         else
             log_warning "MSYS2: cryptography not found in system site-packages; pip may attempt an unsupported source build"
         fi
-        "$venv_path/bin/pip" install -c "$constraints" -r "$requirements_file"
-        rc=$?
+        rc=0
+        "$venv_path/bin/pip" install -c "$constraints" -r "$requirements_file" || rc=$?
         rm -f "$constraints"
         return $rc
     fi
