@@ -19,7 +19,7 @@ class BufferHandler(logging.Handler):
     def __init__(self, capacity: int = 1000):
         super().__init__()
         self.buffer = deque(maxlen=capacity)
-        self.records = []  # Store formatted log records as strings
+        self.records = self.buffer  # Keep the existing records view bounded too.
         self._lock = Lock()
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -27,7 +27,6 @@ class BufferHandler(logging.Handler):
             try:
                 record.log_id = config.LoggerConfig.next_log_id()
                 formatted_record = self.format(record)
-                self.records.append(formatted_record)
                 self.buffer.append(formatted_record)
             except Exception:
                 self.handleError(record)
@@ -93,9 +92,9 @@ class BufferHandler(logging.Handler):
         return normalized
 
     def clear(self) -> None:
-        self.buffer.clear()
-        self.records.clear()
-        config.LoggerConfig.reset_log_id()
+        with self._lock:
+            self.buffer.clear()
+            config.LoggerConfig.reset_log_id()
 
     def __len__(self):
         return len(self.buffer)
