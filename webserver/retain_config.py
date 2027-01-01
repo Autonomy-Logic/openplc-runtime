@@ -145,7 +145,7 @@ def validate_retain_path(path: str) -> str:
         raise RetainConfigError("The storage path must be absolute.")
 
     normalised = os.path.normpath(candidate)
-    if normalised != candidate.rstrip("/") and normalised != candidate:
+    if normalised != candidate:
         raise RetainConfigError(
             f"The storage path must be given in normalised form (did you mean {normalised}?)."
         )

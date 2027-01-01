@@ -179,3 +179,14 @@ def test_installing_replaces_the_previous_projects_settings(upload, isolated_con
     cfg = retain_config.read_retain_conf_file(isolated_conf)
     assert cfg["path"] == store
     assert cfg["flushSeconds"] == 11
+
+
+def test_file_path_with_trailing_separator_is_refused(upload, isolated_conf):
+    store = str(upload / "retain.bin")
+    write_conf(upload, path=store + "/")
+    plcapp_management.apply_retain_conf(str(upload))
+    assert not isolated_conf.exists()
+
+    write_conf(upload, path=store)
+    plcapp_management.apply_retain_conf(str(upload))
+    assert retain_config.read_retain_conf_file(isolated_conf)["path"] == store
