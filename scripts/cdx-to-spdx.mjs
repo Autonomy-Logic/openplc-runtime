@@ -100,7 +100,7 @@ const packages = comps.map((c) => {
 });
 
 // Relationships: document DESCRIBES root; root/deps DEPENDS_ON edges from cdx.dependencies.
-const rootRef = cdx.metadata?.component?.['bom-ref'];
+const rootRef = cdx.metadata?.component && refOf(cdx.metadata.component);
 const relationships = [];
 if (rootRef && idFor.has(rootRef)) {
   relationships.push({
