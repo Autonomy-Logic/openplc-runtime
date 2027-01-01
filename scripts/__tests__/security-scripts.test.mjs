@@ -185,6 +185,17 @@ function spdx(cdx) {
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(readFileSync(out, 'utf8'));
 }
+test('cdx-to-spdx: DESCRIBES uses the same fallback identity as the root package', () => {
+  for (const component of [{ name: 'prod', purl: 'pkg:generic/prod@1' }, { name: 'prod', version: '1' }]) {
+    const doc = spdx({ metadata: { component } });
+    assert.deepEqual(doc.relationships, [{
+      spdxElementId: 'SPDXRef-DOCUMENT',
+      relationshipType: 'DESCRIBES',
+      relatedSpdxElement: doc.packages[0].SPDXID,
+    }]);
+  }
+  assert.deepEqual(spdx({ components: [{ name: 'dep' }] }).relationships, []);
+});
 test('cdx-to-spdx: no duplicate SPDXID when a component appears twice', () => {
   const doc = spdx({
     metadata: { component: { 'bom-ref': 'root@1', name: 'root', components: [{ 'bom-ref': 'dup@1', name: 'dup', version: '1' }] } },
