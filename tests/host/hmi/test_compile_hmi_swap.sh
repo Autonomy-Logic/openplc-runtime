@@ -118,6 +118,18 @@ expect 1 "Linux: a refused rename fails the build with no second attempt" Linux 
 check "Linux: the installed plugin, client and seal are kept" "$installed_old"
 check "Linux: the plugin was not moved out of build/hmi" '[ ! -e "$RT/build/hmi.plugin.old" ]'
 
+# A failed traversal can still yield a compilable source before reporting an error.
+make_root partial-list
+cat > "$WORK/bin/find" << 'FAKE'
+#!/usr/bin/env bash
+printf '%s\0' "$1/hmi_access.c"
+exit 1
+FAKE
+chmod +x "$WORK/bin/find"
+expect 1 "Linux: a partial source listing fails the build" Linux ""
+check "Linux: a failed listing preserves the installed HMI" "$installed_old"
+check "Linux: a failed listing leaves no staging files" "$no_leftovers"
+
 if [ "$failures" -eq 0 ]; then
     echo "compile-hmi swap test: all passed"
 else

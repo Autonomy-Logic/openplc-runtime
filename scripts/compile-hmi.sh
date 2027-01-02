@@ -72,12 +72,14 @@ echo "[INFO] Compiling the HMI plugin..."
 for src in "$HOST_DIR"/*.c; do
     compile_one "$src" "$OBJ_DIR/host/$(basename "${src%.*}").o"
 done
+# Run the pipeline in the main shell so pipefail catches a partial listing.
+find "$HMI_GEN/src" -maxdepth 1 -type f -name '*.c' -print0 | sort -z > "$OBJ_DIR/sources.list"
 SRC_COUNT=0
 while IFS= read -r -d '' src; do
     rel="${src#"$HMI_GEN/src/"}"
     compile_one "$src" "$OBJ_DIR/src/${rel%.*}.o"
     SRC_COUNT=$((SRC_COUNT + 1))
-done < <(find "$HMI_GEN/src" -maxdepth 1 -type f -name '*.c' -print0 | sort -z)
+done < "$OBJ_DIR/sources.list"
 if [ "$SRC_COUNT" -eq 0 ]; then
     echo "[ERROR] $HMI_GEN/src has no sources." >&2
     rm -rf "$HMI_OUT"
