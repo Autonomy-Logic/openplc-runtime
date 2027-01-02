@@ -96,6 +96,12 @@ def runtime_args():
         def validate_pointers(self):
             # emulate "valid" runtime args
             return True, ""
+
+        def image_lock(self) -> None:
+            pass
+
+        def image_unlock(self) -> None:
+            pass
     return FakeRuntimeArgs()
 
 
@@ -123,12 +129,13 @@ def test_datablock_initialization(runtime_args):
     assert db.safe_buffer_access.is_valid is True
 
 
-def test_datablock_invalid_sba(runtime_args_invalid, capfd):
+def test_datablock_invalid_sba(runtime_args_invalid):
     # constructing with invalid runtime args should produce a warning and mark SBA invalid
-    db = OpenPLCInputRegistersDataBlock(runtime_args_invalid, num_registers=4)
+    with patch("core.src.drivers.plugins.python.modbus_slave.simple_modbus.logger") as logger:
+        db = OpenPLCInputRegistersDataBlock(runtime_args_invalid, num_registers=4)
 
-    out = capfd.readouterr().out
-    assert "Warning" in out
+    logger.warn.assert_called_once()
+    assert "Failed to create safe buffer access" in logger.warn.call_args.args[0]
     assert db.safe_buffer_access.is_valid is False
 
 
