@@ -170,6 +170,25 @@ def test_a_disabled_stanza_is_installed_without_validating_its_path(upload, isol
     assert retain_config.read_retain_conf_file(isolated_conf)["enabled"] is False
 
 
+@pytest.mark.parametrize("as_directory", [False, True], ids=["invalid-utf8", "directory"])
+def test_unreadable_settings_are_refused_and_clear_the_previous_project(
+    upload, isolated_conf, monkeypatch, as_directory
+):
+    isolated_conf.write_text("enabled=1\npath=/tmp/old.bin\nflush_seconds=5\n", encoding="utf-8")
+    incoming = upload / "retain.conf"
+    if as_directory:
+        incoming.mkdir()
+    else:
+        incoming.write_bytes(b"enabled=1\npath=/tmp/\xff.bin\n")
+    messages = []
+    monkeypatch.setattr(plcapp_management.build_state, "log", messages.append)
+
+    plcapp_management.apply_retain_conf(str(upload))
+
+    assert any("[ERROR] Retain: refusing retain.conf" in line for line in messages)
+    assert not isolated_conf.exists()
+
+
 def test_installing_replaces_the_previous_projects_settings(upload, isolated_conf):
     isolated_conf.write_text("enabled=1\npath=/tmp/old.bin\nflush_seconds=99\n", encoding="utf-8")
     store = write_conf(upload, enabled=True, flush_seconds=11)

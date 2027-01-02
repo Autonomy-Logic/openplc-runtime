@@ -635,16 +635,15 @@ def apply_retain_conf(generated_dir: str = "core/generated") -> None:
 
     # Parse with the same reader the core's settings go through, so what is
     # validated here is exactly what the core will read back.
-    cfg = read_retain_conf_file(uploaded_conf)
-
     try:
+        cfg = read_retain_conf_file(uploaded_conf)
         if cfg["enabled"]:
             # Only validate when the store is on. A disabled stanza with a
             # bad path or out-of-bounds flush period is harmless and refusing
             # it would delete the device's existing config over an unread field.
             validate_retain_path(cfg["path"])
             validate_flush_seconds(cfg["flushSeconds"])
-    except RetainConfigError as e:
+    except (RetainConfigError, UnicodeDecodeError, OSError) as e:
         build_state.log(f"[ERROR] Retain: refusing retain.conf from upload: {e}\n")
         # Leave no half-applied state: a refused stanza must not leave the
         # PREVIOUS project's settings in force, because the user would then be
