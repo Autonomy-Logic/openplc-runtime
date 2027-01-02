@@ -172,7 +172,7 @@ def read_image_conf_file(
                 # wrong one produces the same clear refusal as an out-of-range
                 # count. A missing unit reads as an empty string and fails
                 # there rather than being guessed at here.
-                count, _, unit = value.partition(" ")
+                count, _, unit = value.replace("\t", " ").partition(" ")
                 units[key] = unit.strip()
                 try:
                     sizes[key] = int(count)
