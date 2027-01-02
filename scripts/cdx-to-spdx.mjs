@@ -67,10 +67,16 @@ const personOf = (s) => {
   if (!email) return name;
   return name ? `${name} (${email})` : email;
 };
+function authorOf(author) {
+  const name = nameOf(author);
+  const email = oneLine(author?.email);
+  // Registry strings may already include the address in the display name.
+  return personOf(email && !name.includes('@') ? name + ' <' + email + '>' : name);
+}
 function supplierOf(c) {
   const org = [c.supplier, c.manufacturer, c.manufacture, c.publisher].map(nameOf).find(Boolean);
   if (org) return `Organization: ${org}`;
-  const person = [...(c.authors || []), c.author].map(nameOf).filter(Boolean).map(personOf).find(Boolean);
+  const person = [...(c.authors || []), c.author].map(authorOf).find(Boolean);
   return person ? `Person: ${person}` : 'NOASSERTION';
 }
 
