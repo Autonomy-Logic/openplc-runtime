@@ -75,6 +75,25 @@ def test_normalize_log_record(test_logger):
     assert isinstance(logs, list)
     assert all("timestamp" in log for log in logs)
 
+@pytest.mark.parametrize("count", [0, -1])
+def test_nonpositive_count_returns_no_logs(test_logger, count):
+    logger, buffer = test_logger
+    logger.info("First")
+    logger.info("Second")
+    assert buffer.get_logs(count=count) == []
+    assert len(buffer.get_logs()) == 2
+
+
+def test_count_limits_the_filtered_logs(test_logger):
+    logger, buffer = test_logger
+    logger.error("First")
+    logger.error("Second")
+    logger.info("Last")
+    logs = buffer.get_logs(count=1, level="ERROR")
+    assert len(logs) == 1
+    assert "Second" in logs[0]["message"]
+
+
 def test_filter_logs_by_level(test_logger):
     logger, buffer = test_logger
     logger.info("Info log")

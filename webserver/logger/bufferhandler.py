@@ -45,7 +45,9 @@ class BufferHandler(logging.Handler):
     def get_logs(self, count: Optional[int] = None,
                  min_id: Optional[int] = None,
                  level: Optional[str] = None) -> List[str]:
-        """Retrieve logs from buffer."""
+        """Return the last count matching logs, or all matches when count is None."""
+        if count is not None and count <= 0:
+            return []
         with self._lock:
             filtered_logs = [json.loads(item) for item in self.buffer]
             filtered_logs = self.filter_logs(filtered_logs, level=level, min_id=min_id)
