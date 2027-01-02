@@ -123,7 +123,11 @@ def normalize_metadata(raw: Any) -> dict:
             )
 
     format_version = raw.get("formatVersion")
-    if not isinstance(format_version, int) or format_version < 1:
+    if (
+        not isinstance(format_version, int)
+        or isinstance(format_version, bool)
+        or format_version < 1
+    ):
         raise SnapshotError("Snapshot metadata needs an integer formatVersion of 1 or more")
 
     project_name = _clean_string(raw.get("projectName"))

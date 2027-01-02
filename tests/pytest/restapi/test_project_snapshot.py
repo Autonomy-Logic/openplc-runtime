@@ -161,6 +161,12 @@ def test_metadata_requires_a_format_version():
         project_snapshot.normalize_metadata({"projectName": "P"})
 
 
+@pytest.mark.parametrize("value", [True, False, 0, 1.0, "1"])
+def test_metadata_requires_a_positive_integer_format_version(value):
+    with pytest.raises(project_snapshot.SnapshotError, match="formatVersion"):
+        _metadata(formatVersion=value)
+
+
 def test_metadata_rejects_a_non_object():
     with pytest.raises(project_snapshot.SnapshotError):
         project_snapshot.normalize_metadata(["not", "an", "object"])
