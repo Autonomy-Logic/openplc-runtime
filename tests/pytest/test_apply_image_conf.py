@@ -238,6 +238,19 @@ class TestFormatVersion:
 
 
 class TestUnits:
+    def test_tabs_between_counts_and_units_match_the_core(self, upload, isolated_conf):
+        write_raw_conf(upload, "format_version=2\nint_input=12\twords\nbool_output=9\t bits\n")
+        plcapp_management.apply_image_conf(str(upload))
+
+        body = isolated_conf.read_text(encoding="utf-8").splitlines()
+        assert "int_input=12 words" in body
+        assert "bool_output=9 bits" in body
+
+    def test_a_tab_does_not_hide_an_incorrect_unit(self, upload, isolated_conf):
+        write_raw_conf(upload, "format_version=2\nbool_output=9\tbytes\n")
+        plcapp_management.apply_image_conf(str(upload))
+        assert not isolated_conf.exists()
+
     def test_nothing_here_converts_bits_to_bytes(self, upload, isolated_conf):
         # The BOOL tables travel in BITS, because %QX addresses bits, and the
         # core converts to the [N][8] shape its storage has. Converting here
