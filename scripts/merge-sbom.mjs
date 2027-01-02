@@ -71,6 +71,8 @@ function absorb(path, nest) {
   tools = tools.concat(bom.metadata?.tools?.components || []);
   if (nest && inRoot) {
     const { components: nested = [], ...self } = inRoot;
+    // Keep the input identity used by dependency edges even when we fill in a version.
+    self['bom-ref'] = inRootRef;
     if (!(self.licenses || []).length && root.licenses) self.licenses = root.licenses;
     if (!self.version && opts['nest-version']) self.version = opts['nest-version'];
     add(self);
