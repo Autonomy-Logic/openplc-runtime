@@ -209,6 +209,19 @@ test('cdx-to-spdx: supplier comes from supplier, manufacturer, publisher or auth
   });
   assert.doesNotMatch(readFileSync(join(SCRIPTS, 'cdx-to-spdx.mjs'), 'utf8'), /NTIA/, 'no conformance claim in the converter');
 });
+test('cdx-to-spdx: structured author contacts retain their email without duplicating it', () => {
+  const doc = spdx({ components: [
+    { name: 'named', authors: [{ name: 'Jane Doe', email: 'jane@example.com' }] },
+    { name: 'email', authors: [{ email: 'dev@example.com' }] },
+    { name: 'both', authors: [{ name: 'Jane <jane@example.com>', email: 'jane@example.com' }] },
+    { name: 'org', supplier: { name: 'Vendor' }, authors: [{ email: 'dev@example.com' }] },
+  ] });
+  assert.deepEqual(doc.packages.map((p) => p.supplier), [
+    'Person: Jane Doe (jane@example.com)', 'Person: dev@example.com',
+    'Person: Jane (jane@example.com)', 'Organization: Vendor',
+  ]);
+});
+
 test('cdx-to-spdx: registry author strings with stray quotes or nested brackets give a clean Person', () => {
   const doc = spdx({ components: [
     { 'bom-ref': 'q@1', name: 'q', version: '1', authors: [{ name: '"Guido van Rossum' }] },
