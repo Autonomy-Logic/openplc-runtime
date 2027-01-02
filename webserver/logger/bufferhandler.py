@@ -55,6 +55,9 @@ class BufferHandler(logging.Handler):
 
     def normalize_timestamp_no_microseconds(self, ts: str) -> str:
         """Normalize ISO 8601 timestamp to remove microseconds."""
+        # Python 3.10 needs an explicit UTC offset for ISO timestamps ending in Z.
+        if isinstance(ts, str) and ts.endswith("Z"):
+            ts = ts[:-1] + "+00:00"
         dt = datetime.fromisoformat(ts)
         return dt.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%S%z")
 
@@ -67,7 +70,7 @@ class BufferHandler(logging.Handler):
                 ts = data.get("timestamp")
 
                 # If it's numeric (e.g., 1759843183), convert it to ISO 8601 UTC
-                if ts and str(ts).isdigit():
+                if str(ts).isdigit():
                     ts_dt = datetime.fromtimestamp(int(ts), tz=timezone.utc)
                     data["timestamp"] = ts_dt.isoformat()
 

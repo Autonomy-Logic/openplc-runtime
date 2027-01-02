@@ -47,7 +47,7 @@ class HumanReadableFormatter(logging.Formatter):
             message = log_entry.get("message", msg)
 
             # Convert Unix timestamp to human-readable
-            if timestamp and str(timestamp).isdigit():
+            if str(timestamp).isdigit():
                 dt = datetime.fromtimestamp(int(timestamp), tz=timezone.utc)
                 timestamp = dt.strftime("%Y-%m-%d %H:%M:%S")
             elif timestamp:
