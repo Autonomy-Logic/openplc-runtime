@@ -36,8 +36,8 @@ right.  This is a manual step on purpose: a CI-only fix (e.g. writing the
 tag into the payload) would not cover manual source installs, which are
 common.  Keep ``VERSION`` in sync with the tag by hand.
 
-NOTE: the ``VERSION`` file is read verbatim (stripped of surrounding
-whitespace only) — it must contain ONLY the version string and nothing
+NOTE: the ``VERSION`` file is read as UTF-8 (optional BOM and
+surrounding whitespace stripped) — it must contain ONLY the version string and nothing
 else (no comments). Match the tag format exactly, e.g. ``v4.1.3``.
 =============================================================================
 """
@@ -62,10 +62,10 @@ def _resolve_runtime_version() -> str:
     #    the lookup doesn't depend on the process working directory.
     repo_version_file = Path(__file__).resolve().parent.parent / "VERSION"
     try:
-        text = repo_version_file.read_text(encoding="utf-8").strip()
+        text = repo_version_file.read_text(encoding="utf-8-sig").strip()
         if text:
             return text
-    except (FileNotFoundError, OSError):
+    except (OSError, UnicodeDecodeError):
         pass
 
     # 3. Last-resort fallback.
