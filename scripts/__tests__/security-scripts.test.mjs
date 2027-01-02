@@ -824,6 +824,24 @@ test('merge-sbom: the SPDX and CSV of a merged SBOM count the same components', 
   assert.equal(spdxN, 5);
   assert.equal(csvN, spdxN);
 });
+test('merge-sbom: a nested application without a bom-ref gets a resolvable product edge', () => {
+  const input = w('app.cdx.json', {
+    bomFormat: 'CycloneDX',
+    metadata: { component: { type: 'application', name: 'app' } },
+  });
+  const out = join(dir, 'nested.cdx.json');
+  const r = run('merge-sbom.mjs', ['--out', out, '--name', 'prod', '--version', '1',
+    '--nest', input, '--nest-version', '2']);
+  assert.equal(r.status, 0, r.stderr);
+  const bom = JSON.parse(readFileSync(out, 'utf8'));
+  const app = bom.components.find((c) => c.name === 'app');
+  assert.equal(app.version, '2');
+  const product = bom.dependencies.find((d) => d.ref === bom.metadata.component['bom-ref']);
+  assert.deepEqual(product.dependsOn, [app['bom-ref']]);
+  assert.ok(app['bom-ref']);
+  assert.ok(spdx(bom).relationships.some((r) => r.relationshipType === 'DEPENDS_ON'));
+});
+
 test('merge-sbom: versionFrom matching the source passes, drift fails', () => {
   const header = '#define CJSON_VERSION_MAJOR 1\n#define CJSON_VERSION_MINOR 7\n#define CJSON_VERSION_PATCH 18\n';
   const versionFrom = { file: 'cjson/cJSON.h', pattern: 'CJSON_VERSION_MAJOR (\\d+)[\\s\\S]*?CJSON_VERSION_MINOR (\\d+)[\\s\\S]*?CJSON_VERSION_PATCH (\\d+)' };
