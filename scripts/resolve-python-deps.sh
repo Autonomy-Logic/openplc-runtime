@@ -26,6 +26,12 @@ SRC="${1:?usage: resolve-python-deps.sh <src-root> <out-dir>}"
 OUT="${2:?usage: resolve-python-deps.sh <src-root> <out-dir>}"
 PY="${PYTHON:-python3}"
 
+# A relative interpreter path belongs to the caller. Keep bare commands on PATH.
+case "$PY" in
+  /*|[A-Za-z]:/*) ;;
+  */*) PY="$PWD/$PY" ;;
+esac
+
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 cd "$SRC"
